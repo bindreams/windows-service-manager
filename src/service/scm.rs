@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use windows_service::service::{
-    ServiceAccess, ServiceDependency, ServiceErrorControl, ServiceInfo, ServiceStartType,
-    ServiceState, ServiceType,
+    ServiceAccess, ServiceAction, ServiceActionType, ServiceDependency, ServiceErrorControl,
+    ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState,
+    ServiceType,
 };
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
@@ -86,7 +87,37 @@ pub fn create_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result
             .set_delayed_auto_start(true)
             .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
     }
+    service
+        .update_failure_actions(default_wrapper_failure_actions())
+        .with_context(|| format!("set default SCM failure actions for {:?}", params.id))?;
     Ok(())
+}
+
+/// Default SCM-level failure actions for wsm-managed services. These fire
+/// only if `wsm.exe` *itself* crashes — wrapped-child crashes are handled
+/// by the wrapper-level `onfailure` chain. Two restart attempts (1 min
+/// apart), then "none" so an operator notices a persistent wrapper bug.
+fn default_wrapper_failure_actions() -> ServiceFailureActions {
+    ServiceFailureActions {
+        // 24 h: after this much stable runtime, the failure index resets.
+        reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
+        reboot_msg: None,
+        command: None,
+        actions: Some(vec![
+            ServiceAction {
+                action_type: ServiceActionType::Restart,
+                delay: Duration::from_secs(60),
+            },
+            ServiceAction {
+                action_type: ServiceActionType::Restart,
+                delay: Duration::from_secs(60),
+            },
+            ServiceAction {
+                action_type: ServiceActionType::None,
+                delay: Duration::default(),
+            },
+        ]),
+    }
 }
 
 /// Update an existing service's SCM-level configuration. Replaces all fields
@@ -130,6 +161,12 @@ pub fn update_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result
     service
         .set_delayed_auto_start(want_delayed)
         .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
+    // Re-apply default failure actions every apply: SCM doesn't preserve
+    // them through ChangeServiceConfig in all versions, and we want our
+    // wrapper-recovery defaults to be authoritative.
+    service
+        .update_failure_actions(default_wrapper_failure_actions())
+        .with_context(|| format!("set default SCM failure actions for {:?}", params.id))?;
     Ok(())
 }
 
