@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod config;
 pub mod index;
+pub mod service;
 
 #[cfg(test)]
 fn main() {

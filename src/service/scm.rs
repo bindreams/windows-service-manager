@@ -1,0 +1,165 @@
+//! Thin wrappers over the `windows-service` crate, exposing the subset of
+//! Service Control Manager (SCM) operations wsm needs.
+//!
+//! All mutations require the calling process to be running with admin
+//! privileges; reads (`service_exists`, `query_state`) work for ordinary
+//! users.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use windows_service::service::{
+    ServiceAccess, ServiceDependency, ServiceErrorControl, ServiceInfo, ServiceStartType,
+    ServiceState, ServiceType,
+};
+use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+
+/// Open the local Service Control Manager.
+///
+/// Set `mutating = true` when you intend to call `create_service` or otherwise
+/// mutate the SCM database; that requires `CREATE_SERVICE` rights, which in
+/// turn require the process to be elevated. `mutating = false` only requests
+/// `CONNECT` and works for ordinary users — useful for queries.
+pub fn open(mutating: bool) -> Result<ServiceManager> {
+    let access = if mutating {
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE
+    } else {
+        ServiceManagerAccess::CONNECT
+    };
+    ServiceManager::local_computer(None::<&str>, access).context("opening Service Control Manager")
+}
+
+/// Parameters for creating a wsm-managed service in SCM.
+///
+/// `binary_path` is the absolute path to `wsm.exe`. `launch_args` are the
+/// arguments SCM passes to that exe at start time — for wsm-managed services
+/// this is `["run", id]`.
+pub struct CreateParams<'a> {
+    pub id: &'a str,
+    pub display_name: &'a str,
+    pub description: Option<&'a str>,
+    pub start_type: ServiceStartType,
+    pub delayed_auto_start: bool,
+    pub depend: Vec<&'a str>,
+    pub account_name: Option<&'a str>,
+    pub account_password: Option<&'a str>,
+    pub binary_path: PathBuf,
+    pub launch_args: Vec<&'a str>,
+}
+
+/// Create a service. The returned `Service` handle is dropped immediately;
+/// the service remains registered with SCM.
+pub fn create_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result<()> {
+    let info = ServiceInfo {
+        name: OsString::from(params.id),
+        display_name: OsString::from(params.display_name),
+        service_type: ServiceType::OWN_PROCESS,
+        start_type: params.start_type,
+        error_control: ServiceErrorControl::Normal,
+        executable_path: params.binary_path.clone(),
+        launch_arguments: params
+            .launch_args
+            .iter()
+            .map(|a| OsString::from(*a))
+            .collect(),
+        dependencies: params
+            .depend
+            .iter()
+            .map(|d| ServiceDependency::Service(OsString::from(*d)))
+            .collect(),
+        account_name: params.account_name.map(OsString::from),
+        account_password: params.account_password.map(OsString::from),
+    };
+    let service = scm
+        .create_service(&info, ServiceAccess::CHANGE_CONFIG)
+        .with_context(|| format!("CreateService for {:?}", params.id))?;
+
+    if let Some(desc) = params.description {
+        service
+            .set_description(desc)
+            .with_context(|| format!("set_description for {:?}", params.id))?;
+    }
+    if params.delayed_auto_start && params.start_type == ServiceStartType::AutoStart {
+        service
+            .set_delayed_auto_start(true)
+            .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
+    }
+    Ok(())
+}
+
+/// Mark the service for deletion. The service is removed once all open
+/// handles to it close and any running instance has stopped.
+pub fn delete_service(scm: &ServiceManager, id: &str) -> Result<()> {
+    let service = scm
+        .open_service(id, ServiceAccess::DELETE)
+        .with_context(|| format!("OpenService(DELETE) for {id:?}"))?;
+    service
+        .delete()
+        .with_context(|| format!("DeleteService {id:?}"))?;
+    Ok(())
+}
+
+/// Lightweight check: does a service with this name exist in SCM?
+pub fn service_exists(scm: &ServiceManager, id: &str) -> bool {
+    scm.open_service(id, ServiceAccess::QUERY_STATUS).is_ok()
+}
+
+/// Current running state per `QueryServiceStatus`.
+pub fn query_state(scm: &ServiceManager, id: &str) -> Result<ServiceState> {
+    let service = scm
+        .open_service(id, ServiceAccess::QUERY_STATUS)
+        .with_context(|| format!("OpenService(QUERY_STATUS) for {id:?}"))?;
+    let status = service
+        .query_status()
+        .with_context(|| format!("QueryServiceStatus {id:?}"))?;
+    Ok(status.current_state)
+}
+
+/// Request the service to start. Returns immediately after SCM accepts the
+/// request; the service may still be in `StartPending` state. Use
+/// `wait_for_state` to block until it transitions.
+pub fn start_service(scm: &ServiceManager, id: &str) -> Result<()> {
+    let service = scm
+        .open_service(id, ServiceAccess::START)
+        .with_context(|| format!("OpenService(START) for {id:?}"))?;
+    service
+        .start::<&std::ffi::OsStr>(&[])
+        .with_context(|| format!("StartService {id:?}"))?;
+    Ok(())
+}
+
+/// Send `SERVICE_CONTROL_STOP`. Returns the post-control status.
+pub fn stop_service(scm: &ServiceManager, id: &str) -> Result<ServiceState> {
+    let service = scm
+        .open_service(id, ServiceAccess::STOP)
+        .with_context(|| format!("OpenService(STOP) for {id:?}"))?;
+    let status = service
+        .stop()
+        .with_context(|| format!("ControlService(STOP) {id:?}"))?;
+    Ok(status.current_state)
+}
+
+/// Poll `query_state` until it reaches `target` or `timeout` elapses.
+/// Polls at ~50ms intervals.
+pub fn wait_for_state(
+    scm: &ServiceManager,
+    id: &str,
+    target: ServiceState,
+    timeout: Duration,
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let state = query_state(scm, id)?;
+        if state == target {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            anyhow::bail!(
+                "timeout waiting for {id:?} to reach {target:?}; last observed {state:?}"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

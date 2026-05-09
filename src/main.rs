@@ -1,6 +1,6 @@
 // In test mode the bin's `main` becomes a skuld test runner; the regular
 // CLI dispatch below is dead code in that build.
-#![cfg_attr(test, allow(dead_code))]
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 
 use anyhow::Result;
 use clap::Parser;
