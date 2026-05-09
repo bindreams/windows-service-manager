@@ -5,11 +5,15 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 
+fn main() {
+    skuld::run_all();
+}
+
 fn cmd() -> Command {
     Command::cargo_bin("wsm").expect("wsm binary should be built by cargo test")
 }
 
-#[test]
+#[skuld::test]
 fn validate_accepts_valid_minimal_fixture() {
     cmd()
         .args(["validate", "tests/fixtures/valid-minimal.yaml"])
@@ -18,7 +22,7 @@ fn validate_accepts_valid_minimal_fixture() {
         .stdout(predicate::str::contains("OK"));
 }
 
-#[test]
+#[skuld::test]
 fn validate_rejects_invalid_id_fixture() {
     cmd()
         .args(["validate", "tests/fixtures/invalid-bad-id.yaml"])
@@ -27,7 +31,7 @@ fn validate_rejects_invalid_id_fixture() {
         .stderr(predicate::str::contains("does not match"));
 }
 
-#[test]
+#[skuld::test]
 fn validate_quiet_suppresses_ok_line() {
     cmd()
         .args(["--quiet", "validate", "tests/fixtures/valid-minimal.yaml"])
@@ -36,7 +40,7 @@ fn validate_quiet_suppresses_ok_line() {
         .stdout(predicate::str::is_empty());
 }
 
-#[test]
+#[skuld::test]
 fn validate_emits_warnings_for_unimplemented_fields() {
     cmd()
         .args(["validate", "tests/fixtures/valid-with-warnings.yaml"])
@@ -50,7 +54,7 @@ fn validate_emits_warnings_for_unimplemented_fields() {
         .stderr(predicate::str::contains("not implemented"));
 }
 
-#[test]
+#[skuld::test]
 fn validate_with_nonexistent_file_fails() {
     cmd()
         .args(["validate", "tests/fixtures/does-not-exist.yaml"])
@@ -59,7 +63,7 @@ fn validate_with_nonexistent_file_fails() {
         .stderr(predicate::str::contains("failed to read"));
 }
 
-#[test]
+#[skuld::test]
 fn uninstall_rejects_empty_prefix() {
     cmd()
         .args(["uninstall", "--prefix", ""])
@@ -70,7 +74,7 @@ fn uninstall_rejects_empty_prefix() {
         ));
 }
 
-#[test]
+#[skuld::test]
 fn quiet_and_verbose_are_mutually_exclusive() {
     cmd()
         .args(["-q", "-v", "list"])

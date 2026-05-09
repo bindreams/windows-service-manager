@@ -16,13 +16,13 @@ fn round_trip_to_json(yaml: &str) -> serde_json::Value {
     serde_json::to_value(&cfg).expect("typify-generated types should serialize to JSON")
 }
 
-#[test]
+#[skuld::test]
 fn deserializes_minimal_yaml() {
     let json = round_trip_to_json("id: my-service\n");
     assert_eq!(json["id"].as_str(), Some("my-service"));
 }
 
-#[test]
+#[skuld::test]
 fn comprehensive_fixture_round_trips_with_all_fields() {
     let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
     let json = round_trip_to_json(yaml);
@@ -79,7 +79,7 @@ fn comprehensive_fixture_round_trips_with_all_fields() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn arguments_string_form_round_trips_as_string() {
     let yaml = include_str!("../../tests/fixtures/valid-arguments-string.yaml");
     let json = round_trip_to_json(yaml);

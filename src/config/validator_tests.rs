@@ -3,14 +3,14 @@ use super::{collect_warnings, compiled_validator, parse_yaml, validate_yaml};
 // Schema-compile canary =====
 // If this test fails, the embedded schema regressed.
 
-#[test]
+#[skuld::test]
 fn embedded_schema_compiles_as_draft7() {
     let _ = compiled_validator();
 }
 
 // Happy path =====
 
-#[test]
+#[skuld::test]
 fn accepts_minimal_valid_yaml() {
     let yaml = "id: my-service\n";
     validate_yaml(yaml).expect("should accept a YAML with a valid id");
@@ -18,7 +18,7 @@ fn accepts_minimal_valid_yaml() {
 
 // Required-field rejections =====
 
-#[test]
+#[skuld::test]
 fn rejects_missing_id() {
     let yaml = "name: My Service\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -30,18 +30,18 @@ fn rejects_missing_id() {
 
 // `id` pattern boundaries =====
 
-#[test]
+#[skuld::test]
 fn accepts_id_at_min_length_one() {
     validate_yaml("id: a\n").expect("single-char id should be accepted");
 }
 
-#[test]
+#[skuld::test]
 fn accepts_id_at_max_length_eighty() {
     let id = "a".repeat(80);
     validate_yaml(&format!("id: {id}\n")).expect("80-char id should be accepted");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_id_too_long() {
     let id = "a".repeat(81);
     let err = validate_yaml(&format!("id: {id}\n")).unwrap_err().to_string();
@@ -51,7 +51,7 @@ fn rejects_id_too_long() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_empty_id() {
     let err = validate_yaml("id: \"\"\n").unwrap_err().to_string();
     assert!(
@@ -60,7 +60,7 @@ fn rejects_empty_id() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_id_with_invalid_characters() {
     let yaml = "id: \"my service/x\"\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -70,7 +70,7 @@ fn rejects_id_with_invalid_characters() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_unicode_id() {
     let yaml = "id: \"мой-сервис\"\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -80,7 +80,7 @@ fn rejects_unicode_id() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_non_string_id() {
     let yaml = "id: 42\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -92,7 +92,7 @@ fn rejects_non_string_id() {
 
 // Top-level shape =====
 
-#[test]
+#[skuld::test]
 fn rejects_empty_yaml() {
     // serde_yaml_ng deserializes "" as null; schema requires object.
     let err = validate_yaml("").unwrap_err().to_string();
@@ -102,7 +102,7 @@ fn rejects_empty_yaml() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_top_level_sequence() {
     let yaml = "- id: a\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -112,7 +112,7 @@ fn rejects_top_level_sequence() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_top_level_scalar() {
     let yaml = "just a string\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -124,13 +124,13 @@ fn rejects_top_level_scalar() {
 
 // Unimplemented-field warnings =====
 
-#[test]
+#[skuld::test]
 fn no_warnings_for_minimal_yaml() {
     let value = parse_yaml("id: a\n").unwrap();
     assert!(collect_warnings(&value).is_empty());
 }
 
-#[test]
+#[skuld::test]
 fn warns_on_top_level_unimplemented_field() {
     let value = parse_yaml("id: a\npriority: Normal\n").unwrap();
     let warnings = collect_warnings(&value);
@@ -139,7 +139,7 @@ fn warns_on_top_level_unimplemented_field() {
     assert!(warnings[0].message.contains("not implemented in v1"));
 }
 
-#[test]
+#[skuld::test]
 fn warns_on_each_unimplemented_field() {
     let value = parse_yaml(
         "id: a\npriority: Normal\ninteractive: true\nbeeponshutdown: false\n",
@@ -160,7 +160,7 @@ fn warns_on_each_unimplemented_field() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn warns_on_nested_unimplemented_field() {
     let value = parse_yaml(
         "id: a\nlog:\n  mode: append\n  logpath: C:\\logs\n  sizeThreshold: \"10MB\"\n",
@@ -171,7 +171,7 @@ fn warns_on_nested_unimplemented_field() {
     assert_eq!(warnings[0].path, "/log/sizeThreshold");
 }
 
-#[test]
+#[skuld::test]
 fn warns_on_hooks() {
     let value = parse_yaml(
         "id: a\nprestart:\n  executable: foo.exe\n",
@@ -182,7 +182,7 @@ fn warns_on_hooks() {
     assert_eq!(warnings[0].path, "/prestart");
 }
 
-#[test]
+#[skuld::test]
 fn no_warnings_for_implemented_fields_in_comprehensive_fixture() {
     let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
     let value = parse_yaml(yaml).unwrap();
@@ -195,7 +195,7 @@ fn no_warnings_for_implemented_fields_in_comprehensive_fixture() {
 
 // YAML parse errors =====
 
-#[test]
+#[skuld::test]
 fn invalid_yaml_is_a_parse_error_not_a_validation_error() {
     let yaml = "id: [unclosed\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -207,25 +207,25 @@ fn invalid_yaml_is_a_parse_error_not_a_validation_error() {
 
 // Medium-MVP field validation =====
 
-#[test]
+#[skuld::test]
 fn accepts_comprehensive_fixture() {
     let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
     validate_yaml(yaml).expect("comprehensive Medium-MVP fixture should validate");
 }
 
-#[test]
+#[skuld::test]
 fn accepts_arguments_as_single_string() {
     let yaml = include_str!("../../tests/fixtures/valid-arguments-string.yaml");
     validate_yaml(yaml).expect("arguments accepts a single string per WinSW compat");
 }
 
-#[test]
+#[skuld::test]
 fn accepts_arguments_as_list() {
     let yaml = "id: a\nexecutable: x.exe\narguments:\n  - --port\n  - \"8080\"\n";
     validate_yaml(yaml).expect("arguments accepts a list of strings");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_unknown_start_mode() {
     let yaml = "id: a\nstartMode: Sometime\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -235,7 +235,7 @@ fn rejects_unknown_start_mode() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_non_boolean_delayed_auto_start() {
     let yaml = "id: a\ndelayedAutoStart: \"yes\"\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -245,7 +245,7 @@ fn rejects_non_boolean_delayed_auto_start() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_env_missing_value() {
     let yaml = "id: a\nenv:\n  - name: PORT\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -255,7 +255,7 @@ fn rejects_env_missing_value() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_env_with_extra_field() {
     // env entries are `additionalProperties: false`; an unknown key should fail.
     let yaml = "id: a\nenv:\n  - name: PORT\n    value: '8080'\n    sensitive: true\n";
@@ -266,7 +266,7 @@ fn rejects_env_with_extra_field() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_onfailure_action_invalid() {
     let yaml = "id: a\nonfailure:\n  - action: panic\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -276,7 +276,7 @@ fn rejects_onfailure_action_invalid() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn accepts_more_than_three_onfailure_actions() {
     // Headline feature: SCM caps at 3, wsm runs the chain in the wrapper.
     // The schema must not impose a length cap.
@@ -295,7 +295,7 @@ onfailure:
     validate_yaml(yaml).expect("should accept 5-action onfailure chain");
 }
 
-#[test]
+#[skuld::test]
 fn root_accepts_arbitrary_unknown_top_level_fields() {
     // Top-level `additionalProperties: true` is unrestricted: any unknown key
     // passes, including but not limited to the conventional `x-wsm-*` prefix.
@@ -304,7 +304,7 @@ fn root_accepts_arbitrary_unknown_top_level_fields() {
     validate_yaml(yaml).expect("unknown root fields should be allowed for forward compatibility");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_unknown_log_mode() {
     let yaml = "id: a\nlog:\n  mode: \"flush\"\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -314,7 +314,7 @@ fn rejects_unknown_log_mode() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_unknown_log_field() {
     // log.additionalProperties is false; unknown fields under log are rejected.
     let yaml = "id: a\nlog:\n  mode: append\n  rotateAt: 03:00\n";
@@ -325,7 +325,7 @@ fn rejects_unknown_log_field() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn accepts_each_priority_value() {
     for value in [
         "Idle",
@@ -341,7 +341,7 @@ fn accepts_each_priority_value() {
     }
 }
 
-#[test]
+#[skuld::test]
 fn rejects_lowercase_priority() {
     // WinSW canonical priority values are TitleCase (matches .NET ProcessPriorityClass).
     let yaml = "id: a\npriority: normal\n";
@@ -352,13 +352,13 @@ fn rejects_lowercase_priority() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn accepts_empty_depend_list() {
     let yaml = "id: a\ndepend: []\n";
     validate_yaml(yaml).expect("empty `depend` should be allowed (no service dependencies)");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_hook_missing_executable() {
     let yaml = "id: a\nprestart:\n  arguments: --warmup\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -368,7 +368,7 @@ fn rejects_hook_missing_executable() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn accepts_full_hook_command() {
     let yaml = r#"id: a
 prestart:
@@ -384,13 +384,13 @@ prestart:
     validate_yaml(yaml).expect("full hookCommand shape should validate");
 }
 
-#[test]
+#[skuld::test]
 fn accepts_preshutdown_boolean() {
     let yaml = "id: a\npreshutdown: true\n";
     validate_yaml(yaml).expect("`preshutdown` should accept a boolean");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_preshutdown_string() {
     // preshutdown is now a strict boolean; the time-span lives in preshutdownTimeout.
     let yaml = "id: a\npreshutdown: \"15 sec\"\n";
@@ -401,13 +401,13 @@ fn rejects_preshutdown_string() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn accepts_preshutdown_timeout_string() {
     let yaml = "id: a\npreshutdownTimeout: 90 sec\n";
     validate_yaml(yaml).expect("preshutdownTimeout should accept a time-span string");
 }
 
-#[test]
+#[skuld::test]
 fn rejects_serviceaccount_extra_field() {
     // serviceaccount is `additionalProperties: false`; only the documented
     // subfields are allowed (no `password` either — it's never written to YAML).
@@ -423,7 +423,7 @@ serviceaccount:
     );
 }
 
-#[test]
+#[skuld::test]
 fn rejects_onfailure_missing_action() {
     let yaml = "id: a\nonfailure:\n  - delay: 30 sec\n";
     let err = validate_yaml(yaml).unwrap_err().to_string();
@@ -433,7 +433,7 @@ fn rejects_onfailure_missing_action() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn integer_mapping_key_is_stringified_then_fails_validation() {
     // serde_yaml_ng coerces non-string mapping keys to their string
     // representation when the target is `serde_json::Value`. So `1: foo`

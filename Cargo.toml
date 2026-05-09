@@ -10,10 +10,17 @@ readme = "README.md"
 [[bin]]
 name = "wsm"
 path = "src/main.rs"
+harness = false
 
 [lib]
 name = "wsm"
 path = "src/lib.rs"
+harness = false
+
+[[test]]
+name = "cli_validate"
+path = "tests/cli_validate.rs"
+harness = false
 
 [dependencies]
 anyhow = "1"
@@ -31,4 +38,5 @@ typify = "0.4"
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"
+skuld = "0.2"
 tempfile = "3"

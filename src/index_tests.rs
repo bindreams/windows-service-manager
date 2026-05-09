@@ -15,7 +15,7 @@ fn fixture() -> (TempDir, Index) {
 
 // Path layout =====
 
-#[test]
+#[skuld::test]
 fn paths_compose_under_root() {
     let (_tmp, idx) = fixture();
     assert_eq!(idx.services_dir(), idx.root().join("services"));
@@ -45,13 +45,13 @@ fn paths_compose_under_root() {
 
 // Listing =====
 
-#[test]
+#[skuld::test]
 fn list_ids_empty_when_nothing_installed() {
     let (_tmp, idx) = fixture();
     assert!(idx.list_ids().unwrap().is_empty());
 }
 
-#[test]
+#[skuld::test]
 fn list_ids_returns_sorted_ids() {
     let (_tmp, idx) = fixture();
     idx.install_files("zeta", "id: zeta\n", None).unwrap();
@@ -60,7 +60,7 @@ fn list_ids_returns_sorted_ids() {
     assert_eq!(idx.list_ids().unwrap(), vec!["alpha", "mid", "zeta"]);
 }
 
-#[test]
+#[skuld::test]
 fn list_ids_skips_files_in_services_dir() {
     let (_tmp, idx) = fixture();
     fs::create_dir_all(idx.services_dir()).unwrap();
@@ -71,7 +71,7 @@ fn list_ids_skips_files_in_services_dir() {
 
 // Install / uninstall =====
 
-#[test]
+#[skuld::test]
 fn install_creates_dir_with_config_and_applied() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -81,7 +81,7 @@ fn install_creates_dir_with_config_and_applied() {
     assert_eq!(idx.read_applied("foo").unwrap(), "id: foo\n");
 }
 
-#[test]
+#[skuld::test]
 fn install_rejects_existing_id() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -92,7 +92,7 @@ fn install_rejects_existing_id() {
     assert!(err.contains("already installed"), "got: {err}");
 }
 
-#[test]
+#[skuld::test]
 fn install_rejects_case_insensitive_collision() {
     let (_tmp, idx) = fixture();
     idx.install_files("Foo", "id: Foo\n", None).unwrap();
@@ -106,7 +106,7 @@ fn install_rejects_case_insensitive_collision() {
     );
 }
 
-#[test]
+#[skuld::test]
 fn uninstall_removes_dir() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -115,13 +115,13 @@ fn uninstall_removes_dir() {
     assert!(!idx.is_installed("foo"));
 }
 
-#[test]
+#[skuld::test]
 fn uninstall_is_idempotent() {
     let (_tmp, idx) = fixture();
     idx.uninstall_files("never-installed").unwrap();
 }
 
-#[test]
+#[skuld::test]
 fn uninstall_preserves_lock_file() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -136,7 +136,7 @@ fn uninstall_preserves_lock_file() {
     assert!(idx.lock_path("foo").exists());
 }
 
-#[test]
+#[skuld::test]
 fn install_rollback_on_failure_uses_tmp_path() {
     // Provide a link source that does not exist as a *file*. install_files
     // must reject it AND clean up the partial directory so the next install
@@ -157,7 +157,7 @@ fn install_rollback_on_failure_uses_tmp_path() {
 
 // Atomic apply =====
 
-#[test]
+#[skuld::test]
 fn write_pending_then_commit_updates_applied() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -174,7 +174,7 @@ fn write_pending_then_commit_updates_applied() {
     assert_eq!(idx.read_applied("foo").unwrap(), "id: foo\nname: Foo\n");
 }
 
-#[test]
+#[skuld::test]
 fn commit_pending_overwrites_existing_applied() {
     // Belt-and-suspenders: even after a prior commit, a new write+commit
     // cycle must produce the new content (not silently leave the old).
@@ -189,7 +189,7 @@ fn commit_pending_overwrites_existing_applied() {
     assert_eq!(idx.read_applied("foo").unwrap(), "v: 3\n");
 }
 
-#[test]
+#[skuld::test]
 fn detect_pending_finds_interrupted_apply() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -204,7 +204,7 @@ fn detect_pending_finds_interrupted_apply() {
     assert_eq!(idx.read_applied("foo").unwrap(), "id: foo\n");
 }
 
-#[test]
+#[skuld::test]
 fn interrupted_commit_can_be_resumed() {
     // Simulate the scenario: pending.yaml exists alongside applied.yaml.
     // The reconciliation code path is a caller responsibility, but the
@@ -222,7 +222,7 @@ fn interrupted_commit_can_be_resumed() {
     assert_eq!(idx.read_applied("foo").unwrap(), "v: 2\n");
 }
 
-#[test]
+#[skuld::test]
 fn discard_pending_clears_interrupted_apply() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -234,14 +234,14 @@ fn discard_pending_clears_interrupted_apply() {
     assert_eq!(idx.read_applied("foo").unwrap(), "id: foo\n");
 }
 
-#[test]
+#[skuld::test]
 fn discard_pending_when_none_present_is_noop() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
     idx.discard_pending("foo").unwrap();
 }
 
-#[test]
+#[skuld::test]
 fn write_pending_errors_when_not_installed() {
     let (_tmp, idx) = fixture();
     let err = idx
@@ -251,7 +251,7 @@ fn write_pending_errors_when_not_installed() {
     assert!(err.contains("not installed"), "got: {err}");
 }
 
-#[test]
+#[skuld::test]
 fn commit_pending_errors_without_a_prior_write() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
@@ -261,7 +261,7 @@ fn commit_pending_errors_without_a_prior_write() {
 
 // Locking =====
 
-#[test]
+#[skuld::test]
 fn lock_blocks_concurrent_holders() {
     // We use channel signaling rather than sleep-for-sync. The flow:
     //   - main: hold lock1
@@ -305,7 +305,7 @@ fn lock_blocks_concurrent_holders() {
     handle.join().unwrap();
 }
 
-#[test]
+#[skuld::test]
 fn lock_does_not_require_install() {
     // Per the new design, install/uninstall both take the lock, so locks must
     // be acquirable on an id that has not yet been installed.
@@ -313,7 +313,7 @@ fn lock_does_not_require_install() {
     let _l = idx.lock("not-yet-installed").unwrap();
 }
 
-#[test]
+#[skuld::test]
 fn lock_creates_lock_file_under_locks_dir() {
     let (_tmp, idx) = fixture();
     assert!(!idx.lock_path("foo").exists());
@@ -324,7 +324,7 @@ fn lock_creates_lock_file_under_locks_dir() {
 
 // Linked install (symlink) — requires admin or Developer Mode =====
 
-#[test]
+#[skuld::test]
 #[ignore = "requires SeCreateSymbolicLinkPrivilege (admin or Developer Mode); enable with: cargo test -- --ignored link_install"]
 fn link_install_creates_a_symlink() {
     let (_tmp_idx, idx) = fixture();
