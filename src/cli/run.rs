@@ -14,6 +14,5 @@ pub fn run(args: RunArgs, _opts: &GlobalOpts) -> Result<()> {
     wrapper::dispatch(args.id).context(
         "service dispatcher failed; `wsm run` is meant to be invoked by SCM, \
          not run directly from a terminal",
-    )?;
-    Ok(())
+    )
 }
