@@ -1,4 +1,4 @@
-use super::{compiled_validator, validate_yaml};
+use super::{collect_warnings, compiled_validator, parse_yaml, validate_yaml};
 
 // Schema-compile canary =====
 // If this test fails, the embedded schema regressed.
@@ -119,6 +119,77 @@ fn rejects_top_level_scalar() {
     assert!(
         err.contains("type") || err.contains("object"),
         "top-level scalar should be rejected, got: {err}"
+    );
+}
+
+// Unimplemented-field warnings =====
+
+#[test]
+fn no_warnings_for_minimal_yaml() {
+    let value = parse_yaml("id: a\n").unwrap();
+    assert!(collect_warnings(&value).is_empty());
+}
+
+#[test]
+fn warns_on_top_level_unimplemented_field() {
+    let value = parse_yaml("id: a\npriority: Normal\n").unwrap();
+    let warnings = collect_warnings(&value);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].path, "/priority");
+    assert!(warnings[0].message.contains("not implemented in v1"));
+}
+
+#[test]
+fn warns_on_each_unimplemented_field() {
+    let value = parse_yaml(
+        "id: a\npriority: Normal\ninteractive: true\nbeeponshutdown: false\n",
+    )
+    .unwrap();
+    let mut paths: Vec<_> = collect_warnings(&value)
+        .into_iter()
+        .map(|w| w.path)
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "/beeponshutdown".to_string(),
+            "/interactive".to_string(),
+            "/priority".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn warns_on_nested_unimplemented_field() {
+    let value = parse_yaml(
+        "id: a\nlog:\n  mode: append\n  logpath: C:\\logs\n  sizeThreshold: \"10MB\"\n",
+    )
+    .unwrap();
+    let warnings = collect_warnings(&value);
+    assert_eq!(warnings.len(), 1, "got: {warnings:?}");
+    assert_eq!(warnings[0].path, "/log/sizeThreshold");
+}
+
+#[test]
+fn warns_on_hooks() {
+    let value = parse_yaml(
+        "id: a\nprestart:\n  executable: foo.exe\n",
+    )
+    .unwrap();
+    let warnings = collect_warnings(&value);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].path, "/prestart");
+}
+
+#[test]
+fn no_warnings_for_implemented_fields_in_comprehensive_fixture() {
+    let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
+    let value = parse_yaml(yaml).unwrap();
+    let warnings = collect_warnings(&value);
+    assert!(
+        warnings.is_empty(),
+        "Medium-MVP fixture should produce no warnings; got: {warnings:?}"
     );
 }
 

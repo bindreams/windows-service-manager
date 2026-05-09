@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../schema/wsm-service.schema.json
+
+# Valid YAML that exercises parsed-but-not-implemented fields. `wsm validate`
+# should accept it (exit 0) but emit warnings to stderr.
+id: legacy-service
+executable: C:\Program Files\legacy\app.exe
+
+priority: High
+interactive: true
+beeponshutdown: false
+
+prestart:
+  executable: C:\Program Files\legacy\warmup.exe

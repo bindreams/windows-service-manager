@@ -96,9 +96,11 @@
     },
     "stopexecutable": {
       "type": "string",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. A separate executable to run for graceful shutdown."
     },
     "stoparguments": {
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Arguments to `stopexecutable`.",
       "oneOf": [
         { "type": "string" },
@@ -122,34 +124,41 @@
         },
         "sizeThreshold": {
           "type": ["integer", "string"],
-          "description": "Roll threshold in bytes (or with a suffix like `10MB`)."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Roll threshold in bytes (or with a suffix like `10MB`)."
         },
         "keepFiles": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of rotated log files to retain."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Number of rotated log files to retain."
         },
         "period": {
           "type": "integer",
           "minimum": 1,
-          "description": "Rotation period in days for time-based modes."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Rotation period in days for time-based modes."
         },
         "pattern": {
           "type": "string",
-          "description": "Date pattern for time-based rotation."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Date pattern for time-based rotation."
         },
         "autoRollAtTime": {
           "type": "string",
-          "description": "Time-of-day at which time-based rotation runs (e.g. `03:00`)."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Time-of-day at which time-based rotation runs (e.g. `03:00`)."
         },
         "zipOlderThanNumDays": {
           "type": "integer",
           "minimum": 1,
-          "description": "Compress rotated log files older than this many days."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Compress rotated log files older than this many days."
         },
         "zipDateFormat": {
           "type": "string",
-          "description": "Date pattern used when naming compressed rotated files."
+          "x-wsm-implemented": false,
+          "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Date pattern used when naming compressed rotated files."
         }
       }
     },
@@ -175,18 +184,22 @@
     },
 
     "prestart": {
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run before the service starts.",
       "$ref": "#/definitions/hookCommand"
     },
     "poststart": {
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run after the service has started.",
       "$ref": "#/definitions/hookCommand"
     },
     "prestop": {
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run before the service stops.",
       "$ref": "#/definitions/hookCommand"
     },
     "poststop": {
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run after the service has stopped.",
       "$ref": "#/definitions/hookCommand"
     },
@@ -194,26 +207,32 @@
     "priority": {
       "type": "string",
       "enum": ["Idle", "BelowNormal", "Normal", "AboveNormal", "High", "RealTime"],
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Process scheduling priority for the wrapped child. Values match .NET `ProcessPriorityClass` (TitleCase)."
     },
     "interactive": {
       "type": "boolean",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Service-can-interact-with-desktop flag (deprecated by Windows since Vista)."
     },
     "beeponshutdown": {
       "type": "boolean",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Beep the PC speaker when the service shuts down."
     },
     "preshutdown": {
       "type": "boolean",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Enable pre-shutdown notifications from SCM."
     },
     "preshutdownTimeout": {
       "type": "string",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Maximum time SCM waits for the service to stop on system shutdown. WinSW time-span form."
     },
     "securityDescriptor": {
       "type": "string",
+      "x-wsm-implemented": false,
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. SDDL string applied to the service security descriptor."
     },
 

@@ -37,6 +37,20 @@ fn validate_quiet_suppresses_ok_line() {
 }
 
 #[test]
+fn validate_emits_warnings_for_unimplemented_fields() {
+    cmd()
+        .args(["validate", "tests/fixtures/valid-with-warnings.yaml"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("OK"))
+        .stderr(predicate::str::contains("/priority"))
+        .stderr(predicate::str::contains("/interactive"))
+        .stderr(predicate::str::contains("/beeponshutdown"))
+        .stderr(predicate::str::contains("/prestart"))
+        .stderr(predicate::str::contains("not implemented"));
+}
+
+#[test]
 fn validate_with_nonexistent_file_fails() {
     cmd()
         .args(["validate", "tests/fixtures/does-not-exist.yaml"])

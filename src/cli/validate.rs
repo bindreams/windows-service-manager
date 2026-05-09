@@ -15,7 +15,14 @@ pub struct ValidateArgs {
 pub fn run(args: ValidateArgs, opts: &GlobalOpts) -> Result<()> {
     let yaml = std::fs::read_to_string(&args.path)
         .with_context(|| format!("failed to read {}", args.path.display()))?;
-    validator::validate_yaml(&yaml)?;
+    let value = validator::parse_yaml(&yaml)?;
+    validator::validate_value(&value)?;
+
+    let warnings = validator::collect_warnings(&value);
+    for w in &warnings {
+        eprintln!("warning: {}: {}", w.path, w.message);
+    }
+
     if !opts.quiet {
         println!("{}: OK", args.path.display());
     }
