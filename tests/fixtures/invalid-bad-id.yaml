@@ -1,0 +1,2 @@
+# yaml-language-server: $schema=../../schema/wsm-service.schema.json
+id: "has spaces and slashes/x"

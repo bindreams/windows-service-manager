@@ -1,0 +1,26 @@
+[package]
+name = "wsm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Windows service manager and process wrapper"
+license = "Apache-2.0"
+readme = "README.md"
+
+[[bin]]
+name = "wsm"
+path = "src/main.rs"
+
+[lib]
+name = "wsm"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+jsonschema = { version = "0.36", default-features = false }
+regress = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+typify = "0.4"

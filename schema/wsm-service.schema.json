@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wsm.example/schema/wsm-service.schema.json",
+  "title": "wsm service config",
+  "description": "Configuration for a Windows service managed by wsm. Compatible with the WinSW YAML schema, with wsm-specific extensions identified either by an `x-wsm-` field prefix or a top-level `wsm` block.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["id"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,80}$",
+      "description": "Unique service identifier. Used as the SCM service name and as the per-service directory name in the wsm index. Must match `[A-Za-z0-9._-]{1,80}`."
+    }
+  }
+}
