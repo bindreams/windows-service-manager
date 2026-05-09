@@ -26,10 +26,12 @@
 //! stop-tolerance.
 
 use std::ffi::OsString;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows_service::service::{
@@ -38,10 +40,15 @@ use windows_service::service::{
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
+use windows_sys::Win32::System::Console::AllocConsole;
+use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 use crate::config::validator;
 use crate::index::Index;
 use crate::service::job_object::JobObject;
+use crate::service::stop_signal;
+
+const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The id under which `wsm run <id>` was invoked. Set once by `dispatch`
 /// before SCM spawns the service-main thread, read by `service_main`.
@@ -69,11 +76,20 @@ fn serve(id: &str) -> Result<()> {
     validator::validate_value(&value)?;
 
     let plan = SpawnPlan::from_yaml(id, &value, &index)?;
+    let stop_timeout = parse_stop_timeout(&value).unwrap_or(DEFAULT_STOP_TIMEOUT);
 
     // Make sure the log directory exists before SCM-side state changes.
     if let Some(parent) = plan.stdout_path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating log directory {}", parent.display()))?;
+    }
+
+    // Allocate a console for the wrapper so `GenerateConsoleCtrlEvent` has
+    // somewhere to send the CTRL_BREAK_EVENT. Services run without a
+    // console by default; ignore errors (`AllocConsole` returns 0 if one
+    // already exists, which is fine).
+    unsafe {
+        AllocConsole();
     }
 
     // Create the Job Object before spawning so we can assign the child
@@ -86,15 +102,16 @@ fn serve(id: &str) -> Result<()> {
     job.assign(&child)?;
     let child = Arc::new(Mutex::new(Some(child)));
 
-    let child_for_handler = Arc::clone(&child);
+    // Stop request flag set from the SCM control handler. The handler must
+    // return quickly (~30 s SCM timeout); the actual graceful-stop
+    // sequence runs from the main wait loop instead, so we just set a flag
+    // here and let the loop pick it up.
+    let stop_requested = Arc::new(AtomicBool::new(false));
+    let stop_for_handler = Arc::clone(&stop_requested);
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         match control_event {
             ServiceControl::Stop => {
-                if let Ok(mut guard) = child_for_handler.lock() {
-                    if let Some(c) = guard.as_mut() {
-                        let _ = c.kill();
-                    }
-                }
+                stop_for_handler.store(true, Ordering::SeqCst);
                 ServiceControlHandlerResult::NoError
             }
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -117,9 +134,9 @@ fn serve(id: &str) -> Result<()> {
         })
         .map_err(|e| anyhow!("set Running: {e}"))?;
 
-    // Wait until the child exits, polling every 50ms. The handler kills the
-    // child on Stop, which causes try_wait to return Some on the next tick.
-    let exit_code = wait_for_child_exit(&child);
+    // Main loop: poll for child exit; when SCM asks us to stop, run the
+    // graceful-stop sequence then continue polling for the child to exit.
+    let exit_code = run_main_loop(&child, &stop_requested, stop_timeout);
 
     status_handle
         .set_service_status(ServiceStatus {
@@ -136,24 +153,127 @@ fn serve(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn wait_for_child_exit(child: &Mutex<Option<Child>>) -> i32 {
+fn run_main_loop(
+    child: &Mutex<Option<Child>>,
+    stop_requested: &AtomicBool,
+    stop_timeout: Duration,
+) -> i32 {
+    let mut stop_phase: Option<StopPhase> = None;
+    let stop_started_at = std::cell::Cell::new(None::<Instant>);
+
     loop {
+        // Reap the child if it has exited.
         {
             let mut guard = child.lock().unwrap();
-            if let Some(c) = guard.as_mut() {
-                match c.try_wait() {
-                    Ok(Some(status)) => {
-                        return status.code().unwrap_or(-1);
-                    }
-                    Ok(None) => {} // still running
-                    Err(_) => return -1,
-                }
-            } else {
+            match guard.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+                Some(status) => return status.code().unwrap_or(-1),
+                None => {} // still running, or no child (shouldn't happen)
+            }
+            if guard.is_none() {
                 return -1;
             }
         }
+
+        // Drive the stop sequence if SCM asked.
+        if stop_requested.load(Ordering::SeqCst) {
+            let pid = {
+                let guard = child.lock().unwrap();
+                guard.as_ref().map(|c| c.id())
+            };
+            if let Some(pid) = pid {
+                stop_phase = advance_stop(stop_phase, pid, &stop_started_at, stop_timeout, child);
+                if matches!(stop_phase, Some(StopPhase::Killed)) {
+                    // try_wait will pick it up on the next tick.
+                }
+            }
+        }
+
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopPhase {
+    SentCtrlBreak,
+    SentWmClose,
+    Killed,
+}
+
+fn advance_stop(
+    current: Option<StopPhase>,
+    pid: u32,
+    stop_started_at: &std::cell::Cell<Option<Instant>>,
+    stop_timeout: Duration,
+    child: &Mutex<Option<Child>>,
+) -> Option<StopPhase> {
+    // Each phase gets up to half the timeout; if it elapses without the
+    // child exiting, escalate to the next phase. Total worst case is
+    // stop_timeout (CTRL_BREAK + WM_CLOSE) before the TerminateProcess
+    // fallback kicks in.
+    let phase_budget = stop_timeout / 2;
+
+    match current {
+        None => {
+            stop_signal::send_ctrl_break(pid);
+            stop_started_at.set(Some(Instant::now()));
+            Some(StopPhase::SentCtrlBreak)
+        }
+        Some(StopPhase::SentCtrlBreak) => {
+            if elapsed_since(stop_started_at) >= phase_budget {
+                stop_signal::post_wm_close_to_child_windows(pid);
+                stop_started_at.set(Some(Instant::now()));
+                Some(StopPhase::SentWmClose)
+            } else {
+                current
+            }
+        }
+        Some(StopPhase::SentWmClose) => {
+            if elapsed_since(stop_started_at) >= phase_budget {
+                if let Ok(mut guard) = child.lock() {
+                    if let Some(c) = guard.as_mut() {
+                        let _ = c.kill();
+                    }
+                }
+                Some(StopPhase::Killed)
+            } else {
+                current
+            }
+        }
+        Some(StopPhase::Killed) => current,
+    }
+}
+
+fn elapsed_since(started_at: &std::cell::Cell<Option<Instant>>) -> Duration {
+    started_at
+        .get()
+        .map(|t| t.elapsed())
+        .unwrap_or(Duration::ZERO)
+}
+
+/// Parse `stoptimeout: "15 sec"` from the YAML. Accepts WinSW's loose
+/// format. Returns `None` if the field is absent or malformed; the caller
+/// falls back to [`DEFAULT_STOP_TIMEOUT`].
+fn parse_stop_timeout(value: &serde_json::Value) -> Option<Duration> {
+    let raw = value.get("stoptimeout")?.as_str()?;
+    parse_winsw_timespan(raw)
+}
+
+fn parse_winsw_timespan(s: &str) -> Option<Duration> {
+    let s = s.trim();
+    let (num, unit) = s.split_once(|c: char| c.is_whitespace())?;
+    let n: u64 = num.trim().parse().ok()?;
+    let unit = unit.trim().to_lowercase();
+    let secs = match unit.as_str() {
+        "ms" | "msec" | "msecs" | "millis" | "millisecond" | "milliseconds" => {
+            return Some(Duration::from_millis(n));
+        }
+        "s" | "sec" | "secs" | "second" | "seconds" => n,
+        "min" | "mins" | "minute" | "minutes" => n.saturating_mul(60),
+        "h" | "hr" | "hrs" | "hour" | "hours" => n.saturating_mul(3600),
+        "day" | "days" => n.saturating_mul(86400),
+        _ => return None,
+    };
+    Some(Duration::from_secs(secs))
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -243,6 +363,10 @@ fn spawn_child(plan: &SpawnPlan) -> Result<Child> {
     }
     cmd.stdout(stdout_file);
     cmd.stderr(stderr_file);
+    // CREATE_NEW_PROCESS_GROUP makes the child the leader of its own process
+    // group (group id == child pid). That is what `GenerateConsoleCtrlEvent`
+    // targets when we send `CTRL_BREAK_EVENT` for graceful shutdown.
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
 
     cmd.spawn()
         .with_context(|| format!("spawning {}", plan.executable.display()))

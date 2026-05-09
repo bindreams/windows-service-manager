@@ -15,4 +15,5 @@
 
 pub mod job_object;
 pub mod scm;
+pub mod stop_signal;
 pub mod wrapper;

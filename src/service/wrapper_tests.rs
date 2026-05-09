@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 
-use super::SpawnPlan;
+use super::{SpawnPlan, parse_winsw_timespan};
+use std::time::Duration;
 use crate::config::validator;
 use crate::index::Index;
 
@@ -101,6 +102,45 @@ fn spawn_plan_workingdirectory_extracted() {
     let v = parse("id: svc\nexecutable: a.exe\nworkingdirectory: C:\\app\n");
     let plan = SpawnPlan::from_yaml("svc", &v, &idx).unwrap();
     assert_eq!(plan.workingdirectory, Some(PathBuf::from("C:\\app")));
+}
+
+#[skuld::test]
+fn timespan_seconds_minutes_hours_days() {
+    assert_eq!(parse_winsw_timespan("15 sec"), Some(Duration::from_secs(15)));
+    assert_eq!(
+        parse_winsw_timespan("5 min"),
+        Some(Duration::from_secs(5 * 60))
+    );
+    assert_eq!(
+        parse_winsw_timespan("1 hour"),
+        Some(Duration::from_secs(3600))
+    );
+    assert_eq!(
+        parse_winsw_timespan("2 days"),
+        Some(Duration::from_secs(2 * 86400))
+    );
+}
+
+#[skuld::test]
+fn timespan_milliseconds() {
+    assert_eq!(
+        parse_winsw_timespan("500 ms"),
+        Some(Duration::from_millis(500))
+    );
+}
+
+#[skuld::test]
+fn timespan_unit_aliases_are_case_insensitive() {
+    assert_eq!(parse_winsw_timespan("30 SECONDS"), Some(Duration::from_secs(30)));
+    assert_eq!(parse_winsw_timespan("3 Hours"), Some(Duration::from_secs(3 * 3600)));
+}
+
+#[skuld::test]
+fn timespan_rejects_garbage() {
+    assert_eq!(parse_winsw_timespan(""), None);
+    assert_eq!(parse_winsw_timespan("forever"), None);
+    assert_eq!(parse_winsw_timespan("15"), None); // no unit
+    assert_eq!(parse_winsw_timespan("15 lightyears"), None);
 }
 
 #[skuld::test]
