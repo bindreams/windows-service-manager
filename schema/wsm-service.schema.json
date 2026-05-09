@@ -108,7 +108,7 @@
 
     "log": {
       "type": "object",
-      "additionalProperties": true,
+      "additionalProperties": false,
       "description": "Where and how the wrapped child's stdout and stderr are written. v1 implements `mode: append` only.",
       "properties": {
         "mode": {
@@ -137,6 +137,19 @@
         "pattern": {
           "type": "string",
           "description": "Date pattern for time-based rotation."
+        },
+        "autoRollAtTime": {
+          "type": "string",
+          "description": "Time-of-day at which time-based rotation runs (e.g. `03:00`)."
+        },
+        "zipOlderThanNumDays": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Compress rotated log files older than this many days."
+        },
+        "zipDateFormat": {
+          "type": "string",
+          "description": "Date pattern used when naming compressed rotated files."
         }
       }
     },
@@ -180,8 +193,8 @@
 
     "priority": {
       "type": "string",
-      "enum": ["idle", "belownormal", "normal", "abovenormal", "high", "realtime"],
-      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Process scheduling priority for the wrapped child."
+      "enum": ["Idle", "BelowNormal", "Normal", "AboveNormal", "High", "RealTime"],
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Process scheduling priority for the wrapped child. Values match .NET `ProcessPriorityClass` (TitleCase)."
     },
     "interactive": {
       "type": "boolean",
@@ -192,12 +205,12 @@
       "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Beep the PC speaker when the service shuts down."
     },
     "preshutdown": {
-      "type": ["string", "boolean"],
-      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Pre-shutdown notification timeout."
+      "type": "boolean",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Enable pre-shutdown notifications from SCM."
     },
-    "waitHint": {
+    "preshutdownTimeout": {
       "type": "string",
-      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Hint to SCM about expected start/stop duration."
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Maximum time SCM waits for the service to stop on system shutdown. WinSW time-span form."
     },
     "securityDescriptor": {
       "type": "string",
@@ -224,7 +237,9 @@
           ]
         },
         "workingdirectory": { "type": "string" },
-        "stoptimeout": { "type": "string" }
+        "timeout": { "type": "string", "description": "Per-hook execution timeout. WinSW time-span form." },
+        "stdoutPath": { "type": "string", "description": "Optional file for hook stdout." },
+        "stderrPath": { "type": "string", "description": "Optional file for hook stderr." }
       }
     }
   }

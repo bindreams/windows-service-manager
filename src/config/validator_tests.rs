@@ -225,10 +225,141 @@ onfailure:
 }
 
 #[test]
-fn accepts_unknown_x_wsm_extension_field() {
-    // Top-level `additionalProperties: true` lets x-wsm-* fields pass.
-    let yaml = "id: a\nx-wsm-future-feature: hello\n";
-    validate_yaml(yaml).expect("x-wsm-* extension fields should be allowed at the top level");
+fn root_accepts_arbitrary_unknown_top_level_fields() {
+    // Top-level `additionalProperties: true` is unrestricted: any unknown key
+    // passes, including but not limited to the conventional `x-wsm-*` prefix.
+    // The prefix is a documentation convention, not a schema-enforced rule.
+    let yaml = "id: a\nx-wsm-future-feature: hello\nentirely-unrelated: ok\n";
+    validate_yaml(yaml).expect("unknown root fields should be allowed for forward compatibility");
+}
+
+#[test]
+fn rejects_unknown_log_mode() {
+    let yaml = "id: a\nlog:\n  mode: \"flush\"\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("mode") || err.contains("enum"),
+        "should reject unknown log.mode, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_unknown_log_field() {
+    // log.additionalProperties is false; unknown fields under log are rejected.
+    let yaml = "id: a\nlog:\n  mode: append\n  rotateAt: 03:00\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("additional") || err.contains("rotateAt"),
+        "should reject unknown log field, got: {err}"
+    );
+}
+
+#[test]
+fn accepts_each_priority_value() {
+    for value in [
+        "Idle",
+        "BelowNormal",
+        "Normal",
+        "AboveNormal",
+        "High",
+        "RealTime",
+    ] {
+        let yaml = format!("id: a\npriority: {value}\n");
+        validate_yaml(&yaml)
+            .unwrap_or_else(|e| panic!("priority {value:?} should be accepted: {e}"));
+    }
+}
+
+#[test]
+fn rejects_lowercase_priority() {
+    // WinSW canonical priority values are TitleCase (matches .NET ProcessPriorityClass).
+    let yaml = "id: a\npriority: normal\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("priority") || err.contains("enum"),
+        "should reject lowercase priority, got: {err}"
+    );
+}
+
+#[test]
+fn accepts_empty_depend_list() {
+    let yaml = "id: a\ndepend: []\n";
+    validate_yaml(yaml).expect("empty `depend` should be allowed (no service dependencies)");
+}
+
+#[test]
+fn rejects_hook_missing_executable() {
+    let yaml = "id: a\nprestart:\n  arguments: --warmup\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("executable") || err.contains("required"),
+        "hook without `executable` should be rejected, got: {err}"
+    );
+}
+
+#[test]
+fn accepts_full_hook_command() {
+    let yaml = r#"id: a
+prestart:
+  executable: C:\Windows\System32\reg.exe
+  arguments:
+    - query
+    - HKLM\SOFTWARE\Foo
+  workingdirectory: C:\Temp
+  timeout: 10 sec
+  stdoutPath: C:\logs\prestart.out
+  stderrPath: C:\logs\prestart.err
+"#;
+    validate_yaml(yaml).expect("full hookCommand shape should validate");
+}
+
+#[test]
+fn accepts_preshutdown_boolean() {
+    let yaml = "id: a\npreshutdown: true\n";
+    validate_yaml(yaml).expect("`preshutdown` should accept a boolean");
+}
+
+#[test]
+fn rejects_preshutdown_string() {
+    // preshutdown is now a strict boolean; the time-span lives in preshutdownTimeout.
+    let yaml = "id: a\npreshutdown: \"15 sec\"\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("preshutdown") || err.contains("boolean") || err.contains("type"),
+        "preshutdown as a string should now be rejected, got: {err}"
+    );
+}
+
+#[test]
+fn accepts_preshutdown_timeout_string() {
+    let yaml = "id: a\npreshutdownTimeout: 90 sec\n";
+    validate_yaml(yaml).expect("preshutdownTimeout should accept a time-span string");
+}
+
+#[test]
+fn rejects_serviceaccount_extra_field() {
+    // serviceaccount is `additionalProperties: false`; only the documented
+    // subfields are allowed (no `password` either — it's never written to YAML).
+    let yaml = r#"id: a
+serviceaccount:
+  username: foo
+  password: secret
+"#;
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("additional") || err.contains("password"),
+        "serviceaccount.password should be rejected (passwords never live in YAML), got: {err}"
+    );
+}
+
+#[test]
+fn rejects_onfailure_missing_action() {
+    let yaml = "id: a\nonfailure:\n  - delay: 30 sec\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("action") || err.contains("required"),
+        "onfailure entry without `action` should be rejected, got: {err}"
+    );
 }
 
 #[test]
