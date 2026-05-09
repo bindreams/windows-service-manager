@@ -89,6 +89,50 @@ pub fn create_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result
     Ok(())
 }
 
+/// Update an existing service's SCM-level configuration. Replaces all fields
+/// covered by `ChangeServiceConfigW` plus description and delayed-auto-start.
+/// Account password is only sent if `params.account_password` is `Some`;
+/// per Win32, passing NULL leaves the existing password alone.
+pub fn update_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result<()> {
+    let info = ServiceInfo {
+        name: OsString::from(params.id),
+        display_name: OsString::from(params.display_name),
+        service_type: ServiceType::OWN_PROCESS,
+        start_type: params.start_type,
+        error_control: ServiceErrorControl::Normal,
+        executable_path: params.binary_path.clone(),
+        launch_arguments: params
+            .launch_args
+            .iter()
+            .map(|a| OsString::from(*a))
+            .collect(),
+        dependencies: params
+            .depend
+            .iter()
+            .map(|d| ServiceDependency::Service(OsString::from(*d)))
+            .collect(),
+        account_name: params.account_name.map(OsString::from),
+        account_password: params.account_password.map(OsString::from),
+    };
+    let service = scm
+        .open_service(params.id, ServiceAccess::CHANGE_CONFIG)
+        .with_context(|| format!("OpenService(CHANGE_CONFIG) for {:?}", params.id))?;
+    service
+        .change_config(&info)
+        .with_context(|| format!("ChangeServiceConfig for {:?}", params.id))?;
+    if let Some(desc) = params.description {
+        service
+            .set_description(desc)
+            .with_context(|| format!("set_description for {:?}", params.id))?;
+    }
+    let want_delayed =
+        params.delayed_auto_start && params.start_type == ServiceStartType::AutoStart;
+    service
+        .set_delayed_auto_start(want_delayed)
+        .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
+    Ok(())
+}
+
 /// Mark the service for deletion. The service is removed once all open
 /// handles to it close and any running instance has stopped.
 pub fn delete_service(scm: &ServiceManager, id: &str) -> Result<()> {

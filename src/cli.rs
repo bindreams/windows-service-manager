@@ -5,6 +5,7 @@ pub mod list;
 pub mod logs;
 pub mod restart;
 pub mod run;
+pub mod scm_fields;
 pub mod start;
 pub mod status;
 pub mod stop;
