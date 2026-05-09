@@ -41,6 +41,7 @@ use windows_service::{define_windows_service, service_dispatcher};
 
 use crate::config::validator;
 use crate::index::Index;
+use crate::service::job_object::JobObject;
 
 /// The id under which `wsm run <id>` was invoked. Set once by `dispatch`
 /// before SCM spawns the service-main thread, read by `service_main`.
@@ -75,8 +76,14 @@ fn serve(id: &str) -> Result<()> {
             .with_context(|| format!("creating log directory {}", parent.display()))?;
     }
 
+    // Create the Job Object before spawning so we can assign the child
+    // immediately. KILL_ON_JOB_CLOSE means the entire descendant tree dies
+    // when this `JobObject` drops at the end of `serve`.
+    let job = JobObject::create_kill_on_close()?;
+
     // Spawn early so we have an Arc<Mutex<Child>> to share with the handler.
     let child = spawn_child(&plan)?;
+    job.assign(&child)?;
     let child = Arc::new(Mutex::new(Some(child)));
 
     let child_for_handler = Arc::clone(&child);
