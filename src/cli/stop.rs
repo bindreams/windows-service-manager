@@ -1,7 +1,8 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result};
 use clap::Args;
 
-use crate::cli::GlobalOpts;
+use crate::cli::{GlobalOpts, subject};
+use crate::service::scm;
 
 #[derive(Args)]
 pub struct StopArgs {
@@ -9,6 +10,12 @@ pub struct StopArgs {
     pub subject: String,
 }
 
-pub fn run(_args: StopArgs, _opts: &GlobalOpts) -> Result<()> {
-    bail!("stop: not yet implemented")
+pub fn run(args: StopArgs, opts: &GlobalOpts) -> Result<()> {
+    let id = subject::resolve(&args.subject)?;
+    let manager = scm::open(false).context("opening SCM")?;
+    let state = scm::stop_service(&manager, &id)?;
+    if !opts.quiet {
+        println!("stop requested for {id} (state now {state:?})");
+    }
+    Ok(())
 }

@@ -8,6 +8,7 @@ pub mod run;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod subject;
 pub mod uninstall;
 pub mod validate;
 
