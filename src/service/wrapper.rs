@@ -44,7 +44,7 @@ use windows_sys::Win32::System::Console::AllocConsole;
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 use crate::config::validator;
-use crate::index::Index;
+use crate::index::{Index, ServiceState as IndexState};
 use crate::service::failure::{OnFailureAction, parse_onfailure, parse_resetfailure};
 use crate::service::job_object::JobObject;
 use crate::service::stop_signal;
@@ -140,6 +140,8 @@ fn serve(id: &str) -> Result<()> {
         resetfailure,
         &stop_requested,
         stop_timeout,
+        &index,
+        id,
     )?;
 
     status_handle
@@ -164,53 +166,75 @@ fn run_with_retries(
     resetfailure: Duration,
     stop_requested: &AtomicBool,
     stop_timeout: Duration,
+    index: &Index,
+    id: &str,
 ) -> Result<i32> {
     #![allow(unused_assignments)]
-    let mut retry_index = 0usize;
+
+    // Resume retry_index from disk so an SCM-initiated wrapper restart
+    // (e.g., after a wsm.exe crash and SCM-level recovery) does not start
+    // the chain over from action 0. spawn_count is informational.
+    let mut state = index.read_state(id).unwrap_or_default();
     let mut last_exit_code = 0i32;
 
     loop {
         let child = spawn_child(plan)?;
         job.assign(&child)?;
-        let child = Arc::new(Mutex::new(Some(child)));
+        state.child_pid = Some(child.id());
+        state.spawn_count = state.spawn_count.saturating_add(1);
+        let _ = index.write_state(id, &state);
 
+        let child = Arc::new(Mutex::new(Some(child)));
         let spawn_at = Instant::now();
         last_exit_code = run_one_child(&child, stop_requested, stop_timeout);
 
+        // Clear the recorded PID now that the child is gone.
+        state.child_pid = None;
+
         if stop_requested.load(Ordering::SeqCst) {
+            let _ = index.write_state(id, &state);
             break;
         }
         if last_exit_code == 0 {
+            let _ = index.write_state(id, &state);
             break;
         }
 
         if spawn_at.elapsed() >= resetfailure {
-            retry_index = 0;
+            state.retry_index = 0;
         }
 
-        let action = match onfailure.get(retry_index) {
+        let action = match onfailure.get(state.retry_index) {
             Some(a) => a.clone(),
-            None => break, // exhausted chain
+            None => {
+                let _ = index.write_state(id, &state);
+                break; // exhausted chain
+            }
         };
 
         let delay = match action {
             OnFailureAction::Restart { delay } => delay,
-            OnFailureAction::None => break,
+            OnFailureAction::None => {
+                let _ = index.write_state(id, &state);
+                break;
+            }
             OnFailureAction::Reboot { delay } => {
                 if !sleep_interruptible(delay, stop_requested) {
+                    let _ = index.write_state(id, &state);
                     break;
                 }
-                // For now, log via stderr (which goes nowhere under SCM).
-                // Routing to Event Log is a follow-up commit.
                 let _ = trigger_reboot();
+                let _ = index.write_state(id, &state);
                 break;
             }
         };
 
         if !sleep_interruptible(delay, stop_requested) {
+            let _ = index.write_state(id, &state);
             break;
         }
-        retry_index = retry_index.saturating_add(1);
+        state.retry_index = state.retry_index.saturating_add(1);
+        let _ = index.write_state(id, &state);
     }
 
     Ok(last_exit_code)

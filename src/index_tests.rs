@@ -322,6 +322,73 @@ fn lock_creates_lock_file_under_locks_dir() {
     assert!(idx.locks_dir().exists());
 }
 
+// state.json =====
+
+#[skuld::test]
+fn read_state_returns_default_when_missing() {
+    let (_tmp, idx) = fixture();
+    idx.install_files("foo", "id: foo\n", None).unwrap();
+    let state = idx.read_state("foo").unwrap();
+    assert_eq!(state.retry_index, 0);
+    assert_eq!(state.spawn_count, 0);
+    assert!(state.child_pid.is_none());
+}
+
+#[skuld::test]
+fn write_then_read_state_round_trips() {
+    let (_tmp, idx) = fixture();
+    idx.install_files("foo", "id: foo\n", None).unwrap();
+
+    let state = super::ServiceState {
+        retry_index: 3,
+        child_pid: Some(1234),
+        spawn_count: 7,
+    };
+    idx.write_state("foo", &state).unwrap();
+
+    let loaded = idx.read_state("foo").unwrap();
+    assert_eq!(loaded.retry_index, 3);
+    assert_eq!(loaded.child_pid, Some(1234));
+    assert_eq!(loaded.spawn_count, 7);
+}
+
+#[skuld::test]
+fn read_state_tolerates_extra_unknown_fields() {
+    let (_tmp, idx) = fixture();
+    idx.install_files("foo", "id: foo\n", None).unwrap();
+
+    // Hand-craft a state.json with future fields the current struct doesn't
+    // know about. Forward compatibility means we ignore them, not error.
+    std::fs::write(
+        idx.state_path("foo"),
+        r#"{"retry_index": 2, "future_field": "ignored"}"#,
+    )
+    .unwrap();
+
+    let state = idx.read_state("foo").unwrap();
+    assert_eq!(state.retry_index, 2);
+}
+
+#[skuld::test]
+fn write_state_is_atomic_via_rename() {
+    let (_tmp, idx) = fixture();
+    idx.install_files("foo", "id: foo\n", None).unwrap();
+
+    idx.write_state(
+        "foo",
+        &super::ServiceState {
+            retry_index: 1,
+            child_pid: None,
+            spawn_count: 0,
+        },
+    )
+    .unwrap();
+
+    // The .tmp file should have been renamed away after a successful write.
+    let tmp = idx.state_path("foo").with_extension("json.tmp");
+    assert!(!tmp.exists(), "stray pending state.json.tmp should be gone");
+}
+
 // Linked install (symlink) — requires admin or Developer Mode =====
 
 #[skuld::test]

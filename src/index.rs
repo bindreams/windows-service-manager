@@ -360,6 +360,57 @@ impl Index {
     }
 }
 
+/// Per-service runtime state persisted in `<id>/state.json`. Held across
+/// wrapper-process restarts so the on-failure retry counter doesn't reset
+/// when SCM restarts `wsm.exe` itself (e.g., via SCM-level failure
+/// actions). Forward-compatible: unknown fields are ignored on read.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ServiceState {
+    /// On-failure chain index. Incremented per non-zero child exit;
+    /// reset to 0 after the child has run stably for `resetfailure`.
+    #[serde(default)]
+    pub retry_index: usize,
+    /// PID of the wrapped child during its most recent spawn (or `None`
+    /// before the first spawn / between spawns). Informational; the
+    /// authoritative source for current PID is `try_wait` on the live handle.
+    #[serde(default)]
+    pub child_pid: Option<u32>,
+    /// Cumulative count of times the wrapper has spawned the wrapped
+    /// child for this id since install. Useful for `wsm status`.
+    #[serde(default)]
+    pub spawn_count: u64,
+}
+
+impl Index {
+    /// Read `<id>/state.json`. Returns `ServiceState::default()` if the file
+    /// does not exist. Errors only on present-but-malformed files.
+    pub fn read_state(&self, id: &str) -> Result<ServiceState> {
+        let path = self.state_path(id);
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .with_context(|| format!("parsing {}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ServiceState::default()),
+            Err(e) => Err(anyhow!("reading {}: {}", path.display(), e)),
+        }
+    }
+
+    /// Write `<id>/state.json` atomically: write to `state.json.tmp`, then
+    /// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. Caller is responsible for
+    /// holding the per-id `lock()` if exclusive access matters.
+    pub fn write_state(&self, id: &str, state: &ServiceState) -> Result<()> {
+        let path = self.state_path(id);
+        let tmp = path.with_extension("json.tmp");
+        let json = serde_json::to_string_pretty(state).context("serializing state.json")?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        fs::write(&tmp, &json).with_context(|| format!("writing {}", tmp.display()))?;
+        fs::rename(&tmp, &path)
+            .with_context(|| format!("renaming {} -> {}", tmp.display(), path.display()))
+    }
+}
+
 /// RAII handle holding the exclusive file lock for one `<id>.lock` file.
 /// Drop releases the lock.
 #[derive(Debug)]
