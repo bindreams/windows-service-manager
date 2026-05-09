@@ -38,8 +38,8 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Suppress non-essential output.
-    #[arg(short, long, global = true)]
+    /// Suppress non-essential output. Mutually exclusive with `--verbose`.
+    #[arg(short, long, global = true, conflicts_with = "verbose")]
     pub quiet: bool,
 
     /// Increase log verbosity. Repeat for trace level.

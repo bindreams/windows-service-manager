@@ -19,8 +19,15 @@ path = "src/lib.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 jsonschema = { version = "0.36", default-features = false }
+# regress is required at runtime by the typify-generated code in src/config/raw.rs
+# (typify emits `use regress::Regex` for any schema with a `pattern` constraint).
 regress = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 typify = "0.4"
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"

@@ -1,6 +1,7 @@
 //! Runtime JSON Schema validation. Used by `wsm validate` and at load time
 //! by every command that reads a YAML config.
 
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow};
@@ -15,7 +16,7 @@ fn schema() -> &'static Value {
     })
 }
 
-fn validator() -> &'static jsonschema::Validator {
+fn compiled_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| {
         jsonschema::draft7::new(schema()).expect("embedded schema fails to compile as draft-07")
@@ -24,11 +25,13 @@ fn validator() -> &'static jsonschema::Validator {
 
 /// Validate a YAML document against the embedded schema. On failure, returns
 /// an error whose `Display` lists every validation error with its JSON pointer.
+/// Error ordering is whatever `jsonschema` produces and is not guaranteed
+/// stable across versions.
 pub fn validate_yaml(yaml_text: &str) -> Result<()> {
     let value: Value =
         serde_yaml_ng::from_str(yaml_text).map_err(|e| anyhow!("YAML parse error: {e}"))?;
 
-    let v = validator();
+    let v = compiled_validator();
     let errors: Vec<_> = v.iter_errors(&value).collect();
     if errors.is_empty() {
         return Ok(());
@@ -36,9 +39,10 @@ pub fn validate_yaml(yaml_text: &str) -> Result<()> {
 
     let mut msg = String::from("schema validation failed:\n");
     for err in errors {
-        msg.push_str(&format!("  - {err} (at {})\n", err.instance_path));
+        writeln!(msg, "  - {err} (at {})", err.instance_path).unwrap();
     }
-    Err(anyhow!(msg.trim_end().to_string()))
+    msg.truncate(msg.trim_end().len());
+    Err(anyhow!(msg))
 }
 
 #[cfg(test)]
