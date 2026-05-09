@@ -137,7 +137,10 @@ fn install_rejects_case_insensitive_collision() {
 }
 
 #[skuld::test]
-fn install_start_flag_errors_until_scm_lands() {
+fn install_start_flag_rejects_test_skip_scm_combo() {
+    // `--start` requires real SCM. Under the WSM_TEST_SKIP_SCM test escape
+    // hatch (which `cmd()` sets), it must fail loudly rather than silently
+    // doing nothing.
     let tmp = TempDir::new().unwrap();
     let yaml_path = write_yaml(&tmp, "svc.yaml", "id: svc\n");
 

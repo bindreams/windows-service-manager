@@ -14,3 +14,4 @@
 //! - `failure`: on-failure chain logic and `state.json` persistence.
 
 pub mod scm;
+pub mod wrapper;

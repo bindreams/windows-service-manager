@@ -30,13 +30,6 @@ pub struct InstallArgs {
 }
 
 pub fn run(args: InstallArgs, opts: &GlobalOpts) -> Result<()> {
-    if args.start {
-        // The wrapper (`wsm run <id>`) is not yet implemented; auto-starting
-        // a freshly-installed service would fail immediately. Re-enable when
-        // the wrapper lands.
-        bail!("--start is not yet supported; the wsm wrapper is unimplemented in v1");
-    }
-
     let yaml = std::fs::read_to_string(&args.path)
         .with_context(|| format!("failed to read {}", args.path.display()))?;
 
@@ -89,6 +82,17 @@ pub fn run(args: InstallArgs, opts: &GlobalOpts) -> Result<()> {
 
     if !opts.quiet {
         println!("installed {id}");
+    }
+
+    if args.start {
+        if std::env::var_os("WSM_TEST_SKIP_SCM").is_some() {
+            bail!("cannot honor --start when WSM_TEST_SKIP_SCM is set");
+        }
+        let manager = scm::open(false).context("opening SCM to start the freshly-installed service")?;
+        scm::start_service(&manager, &id)?;
+        if !opts.quiet {
+            println!("started {id}");
+        }
     }
     Ok(())
 }
