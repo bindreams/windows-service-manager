@@ -134,6 +134,103 @@ fn invalid_yaml_is_a_parse_error_not_a_validation_error() {
     );
 }
 
+// Medium-MVP field validation =====
+
+#[test]
+fn accepts_comprehensive_fixture() {
+    let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
+    validate_yaml(yaml).expect("comprehensive Medium-MVP fixture should validate");
+}
+
+#[test]
+fn accepts_arguments_as_single_string() {
+    let yaml = include_str!("../../tests/fixtures/valid-arguments-string.yaml");
+    validate_yaml(yaml).expect("arguments accepts a single string per WinSW compat");
+}
+
+#[test]
+fn accepts_arguments_as_list() {
+    let yaml = "id: a\nexecutable: x.exe\narguments:\n  - --port\n  - \"8080\"\n";
+    validate_yaml(yaml).expect("arguments accepts a list of strings");
+}
+
+#[test]
+fn rejects_unknown_start_mode() {
+    let yaml = "id: a\nstartMode: Sometime\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("startMode") || err.contains("enum"),
+        "should reject invalid startMode, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_non_boolean_delayed_auto_start() {
+    let yaml = "id: a\ndelayedAutoStart: \"yes\"\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("boolean") || err.contains("type") || err.contains("delayedAutoStart"),
+        "should reject string for delayedAutoStart (yes/no aren't booleans in YAML 1.2), got: {err}"
+    );
+}
+
+#[test]
+fn rejects_env_missing_value() {
+    let yaml = "id: a\nenv:\n  - name: PORT\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("value") || err.contains("required"),
+        "env entry without `value` should be rejected, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_env_with_extra_field() {
+    // env entries are `additionalProperties: false`; an unknown key should fail.
+    let yaml = "id: a\nenv:\n  - name: PORT\n    value: '8080'\n    sensitive: true\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("additional") || err.contains("sensitive"),
+        "env entry with unknown field should be rejected, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_onfailure_action_invalid() {
+    let yaml = "id: a\nonfailure:\n  - action: panic\n";
+    let err = validate_yaml(yaml).unwrap_err().to_string();
+    assert!(
+        err.contains("action") || err.contains("enum"),
+        "should reject unknown onfailure action, got: {err}"
+    );
+}
+
+#[test]
+fn accepts_more_than_three_onfailure_actions() {
+    // Headline feature: SCM caps at 3, wsm runs the chain in the wrapper.
+    // The schema must not impose a length cap.
+    let yaml = r#"id: a
+onfailure:
+  - action: restart
+    delay: 10 sec
+  - action: restart
+    delay: 20 sec
+  - action: restart
+    delay: 1 min
+  - action: restart
+    delay: 5 min
+  - action: none
+"#;
+    validate_yaml(yaml).expect("should accept 5-action onfailure chain");
+}
+
+#[test]
+fn accepts_unknown_x_wsm_extension_field() {
+    // Top-level `additionalProperties: true` lets x-wsm-* fields pass.
+    let yaml = "id: a\nx-wsm-future-feature: hello\n";
+    validate_yaml(yaml).expect("x-wsm-* extension fields should be allowed at the top level");
+}
+
 #[test]
 fn integer_mapping_key_is_stringified_then_fails_validation() {
     // serde_yaml_ng coerces non-string mapping keys to their string

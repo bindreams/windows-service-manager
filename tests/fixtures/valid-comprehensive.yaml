@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../schema/wsm-service.schema.json
+
+# Comprehensive Medium-MVP fixture: every implemented field exercised.
+id: echo-server
+name: Echo Server
+description: Sample service for wsm e2e tests.
+
+executable: C:\Program Files\echo-server\echo.exe
+arguments:
+  - --port
+  - "8080"
+  - --quiet
+workingdirectory: C:\ProgramData\echo-server
+
+env:
+  - name: ECHO_PORT
+    value: "8080"
+  - name: RUST_LOG
+    value: info
+
+startMode: Automatic
+delayedAutoStart: true
+depend:
+  - LanmanServer
+
+onfailure:
+  - action: restart
+    delay: 30 sec
+  - action: restart
+    delay: 1 min
+  - action: restart
+    delay: 5 min
+  - action: restart
+    delay: 30 min
+  - action: none
+
+resetfailure: 1 hour
+stoptimeout: 15 sec
+
+log:
+  mode: append
+  logpath: C:\ProgramData\echo-server\logs
+
+serviceaccount:
+  username: NT AUTHORITY\NetworkService
+  allowservicelogon: false

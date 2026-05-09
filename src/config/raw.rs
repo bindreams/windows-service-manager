@@ -9,3 +9,7 @@
 //! `jsonschema` produces field-pointer-anchored diagnostics.
 
 typify::import_types!(schema = "schema/wsm-service.schema.json");
+
+#[cfg(test)]
+#[path = "raw_tests.rs"]
+mod raw_tests;

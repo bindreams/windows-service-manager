@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wsm.example/schema/wsm-service.schema.json",
-  "title": "wsm service config",
+  "title": "WsmServiceConfig",
   "description": "Configuration for a Windows service managed by wsm. Compatible with the WinSW YAML schema, with wsm-specific extensions identified either by an `x-wsm-` field prefix or a top-level `wsm` block.",
   "type": "object",
   "additionalProperties": true,
@@ -11,6 +11,221 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]{1,80}$",
       "description": "Unique service identifier. Used as the SCM service name and as the per-service directory name in the wsm index. Must match `[A-Za-z0-9._-]{1,80}`."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-readable display name shown in services.msc and Event Viewer. Defaults to `id` if omitted."
+    },
+    "description": {
+      "type": "string",
+      "description": "Long-form service description shown in services.msc."
+    },
+
+    "executable": {
+      "type": "string",
+      "description": "Path to the executable to run as the service's wrapped child."
+    },
+    "arguments": {
+      "description": "Command-line arguments to pass to `executable`. Accepts either a single string (split by the wrapper) or a list of pre-split strings (preferred for arguments containing spaces).",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "workingdirectory": {
+      "type": "string",
+      "description": "Working directory for the wrapped child."
+    },
+    "env": {
+      "type": "array",
+      "description": "Environment variables to set for the wrapped child.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "string" }
+        }
+      }
+    },
+
+    "startMode": {
+      "type": "string",
+      "enum": ["Automatic", "Manual", "Boot", "System", "Disabled"],
+      "description": "SCM start mode. Defaults to `Automatic`."
+    },
+    "delayedAutoStart": {
+      "type": "boolean",
+      "description": "When `startMode` is `Automatic`, defer auto-start until the system has finished booting."
+    },
+    "depend": {
+      "type": "array",
+      "description": "Services that must be running before this one starts.",
+      "items": { "type": "string" }
+    },
+
+    "onfailure": {
+      "type": "array",
+      "description": "Wrapper-level on-failure action chain. Applied when the wrapped child exits with a non-zero code. wsm supports more than three actions (the SCM caps at three; wsm runs the chain itself).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["restart", "none", "reboot"],
+            "description": "What to do on this failure step. `restart` re-spawns the child; `none` is terminal; `reboot` is terminal and reboots Windows."
+          },
+          "delay": {
+            "type": "string",
+            "description": "Optional delay before applying the action, in WinSW time-span form (e.g. `30 sec`, `5 min`, `1 hour`)."
+          }
+        }
+      }
+    },
+    "resetfailure": {
+      "type": "string",
+      "description": "After the wrapped child has run stably for this duration, the on-failure action index resets to 0. WinSW time-span form."
+    },
+
+    "stoptimeout": {
+      "type": "string",
+      "description": "How long the wrapper waits after sending the stop signal before issuing `TerminateProcess`. WinSW time-span form."
+    },
+    "stopexecutable": {
+      "type": "string",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. A separate executable to run for graceful shutdown."
+    },
+    "stoparguments": {
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Arguments to `stopexecutable`.",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+
+    "log": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Where and how the wrapped child's stdout and stderr are written. v1 implements `mode: append` only.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["append", "reset", "roll", "roll-by-size", "roll-by-time", "roll-by-size-time", "none"],
+          "description": "v1 implements `append`. Other modes are PARSED-BUT-NOT-IMPLEMENTED."
+        },
+        "logpath": {
+          "type": "string",
+          "description": "Directory in which the log file is written."
+        },
+        "sizeThreshold": {
+          "type": ["integer", "string"],
+          "description": "Roll threshold in bytes (or with a suffix like `10MB`)."
+        },
+        "keepFiles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of rotated log files to retain."
+        },
+        "period": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rotation period in days for time-based modes."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Date pattern for time-based rotation."
+        }
+      }
+    },
+
+    "serviceaccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Account under which the service runs. Password is supplied at install/apply time via the `WSM_SERVICE_PASSWORD` env var or interactive prompt; never written to YAML.",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Account name, e.g. `NT AUTHORITY\\NetworkService` or `DOMAIN\\user`."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Hint shown to the user when prompting for the password."
+        },
+        "allowservicelogon": {
+          "type": "boolean",
+          "description": "If true, grant the SeServiceLogonRight privilege to the account during install (best-effort)."
+        }
+      }
+    },
+
+    "prestart": {
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run before the service starts.",
+      "$ref": "#/definitions/hookCommand"
+    },
+    "poststart": {
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run after the service has started.",
+      "$ref": "#/definitions/hookCommand"
+    },
+    "prestop": {
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run before the service stops.",
+      "$ref": "#/definitions/hookCommand"
+    },
+    "poststop": {
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Command run after the service has stopped.",
+      "$ref": "#/definitions/hookCommand"
+    },
+
+    "priority": {
+      "type": "string",
+      "enum": ["idle", "belownormal", "normal", "abovenormal", "high", "realtime"],
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Process scheduling priority for the wrapped child."
+    },
+    "interactive": {
+      "type": "boolean",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Service-can-interact-with-desktop flag (deprecated by Windows since Vista)."
+    },
+    "beeponshutdown": {
+      "type": "boolean",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Beep the PC speaker when the service shuts down."
+    },
+    "preshutdown": {
+      "type": ["string", "boolean"],
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Pre-shutdown notification timeout."
+    },
+    "waitHint": {
+      "type": "string",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. Hint to SCM about expected start/stop duration."
+    },
+    "securityDescriptor": {
+      "type": "string",
+      "description": "PARSED-BUT-NOT-IMPLEMENTED in v1. SDDL string applied to the service security descriptor."
+    },
+
+    "wsm": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "wsm-specific extensions grouped under one block. See the wsm docs."
+    }
+  },
+  "definitions": {
+    "hookCommand": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["executable"],
+      "properties": {
+        "executable": { "type": "string" },
+        "arguments": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "workingdirectory": { "type": "string" },
+        "stoptimeout": { "type": "string" }
+      }
     }
   }
 }

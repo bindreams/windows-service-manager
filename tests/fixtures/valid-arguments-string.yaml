@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=../../schema/wsm-service.schema.json
+
+# `arguments` accepts a single space-separated string (WinSW-compat form)
+# in addition to the preferred list-of-strings form in valid-comprehensive.
+id: echo-server-strargs
+executable: C:\Program Files\echo-server\echo.exe
+arguments: --port 8080 --quiet
