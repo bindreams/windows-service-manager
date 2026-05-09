@@ -150,6 +150,54 @@ pub fn service_exists(scm: &ServiceManager, id: &str) -> bool {
     scm.open_service(id, ServiceAccess::QUERY_STATUS).is_ok()
 }
 
+/// Subset of `ServiceConfig` shaped for direct comparison against
+/// `ScmFields`. Notably missing:
+/// - `description` and `delayed_auto_start`: the `windows-service` crate
+///   exposes setters for these but no getters in v1; drift on those fields
+///   is not detected.
+/// - `launch_command`: SCM stores the binary path and launch arguments
+///   joined into a single escaped command line, not separately. We do not
+///   diff this — it is always `<wsm.exe> run <id>` and changes only if the
+///   wsm install location moves.
+#[derive(Debug, Clone)]
+pub struct LiveConfig {
+    pub display_name: String,
+    pub start_type: ServiceStartType,
+    pub depend: Vec<String>,
+    pub account_name: String,
+}
+
+/// Read back the current SCM configuration for diffing against the YAML.
+/// Requires only `QUERY_CONFIG`, which is available to non-admins.
+pub fn query_full_config(scm: &ServiceManager, id: &str) -> Result<LiveConfig> {
+    let service = scm
+        .open_service(id, ServiceAccess::QUERY_CONFIG)
+        .with_context(|| format!("OpenService(QUERY_CONFIG) for {id:?}"))?;
+    let cfg = service
+        .query_config()
+        .with_context(|| format!("QueryServiceConfig {id:?}"))?;
+
+    let depend = cfg
+        .dependencies
+        .iter()
+        .map(|d| match d {
+            ServiceDependency::Service(s) => s.to_string_lossy().into_owned(),
+            ServiceDependency::Group(s) => format!("+{}", s.to_string_lossy()),
+        })
+        .collect();
+
+    Ok(LiveConfig {
+        display_name: cfg.display_name.to_string_lossy().into_owned(),
+        start_type: cfg.start_type,
+        depend,
+        account_name: cfg
+            .account_name
+            .as_deref()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    })
+}
+
 /// Current running state per `QueryServiceStatus`.
 pub fn query_state(scm: &ServiceManager, id: &str) -> Result<ServiceState> {
     let service = scm
