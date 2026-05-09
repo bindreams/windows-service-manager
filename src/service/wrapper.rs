@@ -44,7 +44,8 @@ use windows_sys::Win32::System::Console::AllocConsole;
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 use crate::config::validator;
-use crate::index::{Index, ServiceState as IndexState};
+use crate::index::Index;
+use crate::log as wsm_log;
 use crate::service::failure::{OnFailureAction, parse_onfailure, parse_resetfailure};
 use crate::service::job_object::JobObject;
 use crate::service::stop_signal;
@@ -71,6 +72,12 @@ fn service_main(_arguments: Vec<OsString>) {
 
 fn serve(id: &str) -> Result<()> {
     let index = Index::from_env();
+
+    // Tracing initialization first — log everything we do from here on into
+    // <id>/wsm.log. The guard must outlive the wrapper run.
+    let _log_guard = wsm_log::init_wrapper_log(&index.service_dir(id).join("wsm.log")).ok();
+    tracing::info!(service = %id, "wsm wrapper starting");
+
     let yaml_text = index
         .read_config(id)
         .with_context(|| format!("loading config for service {id:?}"))?;
@@ -179,10 +186,17 @@ fn run_with_retries(
 
     loop {
         let child = spawn_child(plan)?;
+        let pid = child.id();
         job.assign(&child)?;
-        state.child_pid = Some(child.id());
+        state.child_pid = Some(pid);
         state.spawn_count = state.spawn_count.saturating_add(1);
         let _ = index.write_state(id, &state);
+        tracing::info!(
+            service = %id,
+            pid,
+            spawn = state.spawn_count,
+            "child spawned"
+        );
 
         let child = Arc::new(Mutex::new(Some(child)));
         let spawn_at = Instant::now();
@@ -190,17 +204,29 @@ fn run_with_retries(
 
         // Clear the recorded PID now that the child is gone.
         state.child_pid = None;
+        tracing::info!(
+            service = %id,
+            pid,
+            exit_code = last_exit_code,
+            "child exited"
+        );
 
         if stop_requested.load(Ordering::SeqCst) {
             let _ = index.write_state(id, &state);
+            tracing::info!(service = %id, "stop requested; wrapper exiting");
             break;
         }
         if last_exit_code == 0 {
             let _ = index.write_state(id, &state);
+            tracing::info!(service = %id, "child exited cleanly; wrapper exiting");
             break;
         }
 
         if spawn_at.elapsed() >= resetfailure {
+            tracing::info!(
+                service = %id,
+                "child ran stably for >= resetfailure; resetting on-failure index to 0"
+            );
             state.retry_index = 0;
         }
 
@@ -208,17 +234,41 @@ fn run_with_retries(
             Some(a) => a.clone(),
             None => {
                 let _ = index.write_state(id, &state);
-                break; // exhausted chain
+                tracing::warn!(
+                    service = %id,
+                    retry_index = state.retry_index,
+                    "on-failure chain exhausted; wrapper giving up"
+                );
+                break;
             }
         };
 
         let delay = match action {
-            OnFailureAction::Restart { delay } => delay,
+            OnFailureAction::Restart { delay } => {
+                tracing::info!(
+                    service = %id,
+                    retry_index = state.retry_index,
+                    delay_ms = delay.as_millis() as u64,
+                    "on-failure: restart"
+                );
+                delay
+            }
             OnFailureAction::None => {
                 let _ = index.write_state(id, &state);
+                tracing::info!(
+                    service = %id,
+                    retry_index = state.retry_index,
+                    "on-failure: none (terminal); wrapper exiting"
+                );
                 break;
             }
             OnFailureAction::Reboot { delay } => {
+                tracing::warn!(
+                    service = %id,
+                    retry_index = state.retry_index,
+                    delay_ms = delay.as_millis() as u64,
+                    "on-failure: reboot (terminal)"
+                );
                 if !sleep_interruptible(delay, stop_requested) {
                     let _ = index.write_state(id, &state);
                     break;
@@ -231,12 +281,14 @@ fn run_with_retries(
 
         if !sleep_interruptible(delay, stop_requested) {
             let _ = index.write_state(id, &state);
+            tracing::info!(service = %id, "stop requested during retry delay");
             break;
         }
         state.retry_index = state.retry_index.saturating_add(1);
         let _ = index.write_state(id, &state);
     }
 
+    tracing::info!(service = %id, "wrapper exiting");
     Ok(last_exit_code)
 }
 
