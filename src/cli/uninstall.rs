@@ -1,7 +1,11 @@
-use anyhow::{Result, bail};
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 
 use crate::cli::GlobalOpts;
+use crate::config::validator;
+use crate::index::Index;
 
 #[derive(Args)]
 pub struct UninstallArgs {
@@ -24,6 +28,75 @@ fn nonempty_prefix(value: &str) -> Result<String, String> {
     }
 }
 
-pub fn run(_args: UninstallArgs, _opts: &GlobalOpts) -> Result<()> {
-    bail!("uninstall: not yet implemented")
+pub fn run(args: UninstallArgs, opts: &GlobalOpts) -> Result<()> {
+    let index = Index::from_env();
+
+    if let Some(prefix) = args.prefix {
+        return uninstall_by_prefix(&index, &prefix, opts);
+    }
+    let subject = args
+        .subject
+        .as_deref()
+        .ok_or_else(|| anyhow!("internal: subject was missing"))?;
+    let id = resolve_id_from_subject(subject)?;
+    uninstall_one(&index, &id, opts)
+}
+
+fn uninstall_one(index: &Index, id: &str, opts: &GlobalOpts) -> Result<()> {
+    if !index.is_installed(id) {
+        // Idempotent: not an error to uninstall something that isn't there.
+        if !opts.quiet {
+            println!("{id}: not installed");
+        }
+        return Ok(());
+    }
+    index.uninstall_files(id)?;
+    if !opts.quiet {
+        println!("uninstalled {id}");
+    }
+    Ok(())
+}
+
+fn uninstall_by_prefix(index: &Index, prefix: &str, opts: &GlobalOpts) -> Result<()> {
+    let ids = index.list_ids().unwrap_or_default();
+    let matches: Vec<String> = ids
+        .into_iter()
+        .filter(|id| id.starts_with(prefix))
+        .collect();
+    if matches.is_empty() {
+        if !opts.quiet {
+            println!("no services matching prefix {prefix:?}");
+        }
+        return Ok(());
+    }
+    for id in &matches {
+        index.uninstall_files(id)?;
+        if !opts.quiet {
+            println!("uninstalled {id}");
+        }
+    }
+    Ok(())
+}
+
+/// `<id|path>` resolution: if `subject` looks like an existing file path, read
+/// its YAML and extract the `id` field; otherwise use it verbatim as the id.
+fn resolve_id_from_subject(subject: &str) -> Result<String> {
+    let path = Path::new(subject);
+    if path.is_file() {
+        let yaml = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let value = validator::parse_yaml(&yaml)?;
+        let id = value
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                anyhow!(
+                    "YAML at {} is missing the required `id` field",
+                    path.display()
+                )
+            })?;
+        Ok(id.to_string())
+    } else {
+        Ok(subject.to_string())
+    }
 }

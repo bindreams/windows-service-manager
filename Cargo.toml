@@ -32,6 +32,11 @@ name = "cli_install"
 path = "tests/cli_install.rs"
 harness = false
 
+[[test]]
+name = "cli_uninstall"
+path = "tests/cli_uninstall.rs"
+harness = false
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
