@@ -7,8 +7,11 @@
 //! │       ├── config.yaml     (current desired state — file or symlink)
 //! │       ├── applied.yaml    (frozen snapshot at last successful install/apply)
 //! │       ├── pending.yaml    (transient; only present mid-apply)
-//! │       ├── state.json      (wrapper-tracked runtime state)
-//! │       └── .lock           (exclusive file lock)
+//! │       └── state.json      (wrapper-tracked runtime state — accessor only in v1)
+//! ├── locks/
+//! │   └── <id>.lock           (cross-process exclusive lock; lives outside
+//! │                            services/<id>/ so uninstall does not delete it
+//! │                            out from under a concurrent locker)
 //! └── logs/
 //!     └── wsm.log
 //! ```
@@ -20,20 +23,37 @@
 //! `detect_pending(id)` first so an interrupted apply can be reconciled by
 //! the caller (which has the context to decide whether the in-flight change
 //! made it to SCM).
+//!
+//! `commit_pending` `fsync`s the pending file before renaming it over
+//! `applied.yaml`. The rename uses `std::fs::rename`, which on Windows since
+//! Rust 1.5 is `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` — atomic at the
+//! directory-entry level. If a concurrent reader holds `applied.yaml` open,
+//! the rename fails with `ERROR_SHARING_VIOLATION`; readers should hold the
+//! per-id `lock()` if they need a consistent view across multiple files.
+//!
+//! Locks for the same `<id>` are mediated by `LockFileEx`/`fs4` — works
+//! across processes; in-process the kernel locks per-handle, so two threads
+//! that both `Index::new(root)` and `lock(id)` will mutually exclude.
+//!
+//! TODOs surfaced by review and not yet implemented in v1:
+//! - `state.json` read/write helpers (path is exposed, no I/O API).
+//! - `logs_dir` is exposed but not auto-created.
+//! - A high-level reconciliation helper that combines `lock + detect_pending
+//!   + caller-supplied resolution`.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use fs2::FileExt as _;
+use fs4::fs_std::FileExt as _;
 
 const SERVICES_DIR: &str = "services";
+const LOCKS_DIR: &str = "locks";
 const LOGS_DIR: &str = "logs";
 const CONFIG_FILE: &str = "config.yaml";
 const APPLIED_FILE: &str = "applied.yaml";
 const PENDING_FILE: &str = "pending.yaml";
 const STATE_FILE: &str = "state.json";
-const LOCK_FILE: &str = ".lock";
 
 /// Root of the wsm index. Conventionally `C:\ProgramData\wsm`.
 #[derive(Debug, Clone)]
@@ -46,10 +66,16 @@ impl Index {
         Self { root: root.into() }
     }
 
-    /// `%ProgramData%\wsm` on Windows; falls back to `C:\ProgramData\wsm` if the env var is unset.
+    /// `%ProgramData%\wsm` on Windows; falls back to `C:\ProgramData\wsm` if
+    /// the env var is unset or does not resolve to an existing directory.
+    /// Note: this trusts the `ProgramData` env var. A hostile env var could
+    /// redirect the index. v1 accepts that risk; threat-model-conscious
+    /// callers should construct `Index::new` with an absolute path obtained
+    /// from `SHGetKnownFolderPath(FOLDERID_ProgramData)`.
     pub fn default_for_program_data() -> Self {
         let base = std::env::var_os("ProgramData")
             .map(PathBuf::from)
+            .filter(|p| p.is_dir())
             .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
         Self::new(base.join("wsm"))
     }
@@ -59,6 +85,9 @@ impl Index {
     }
     pub fn services_dir(&self) -> PathBuf {
         self.root.join(SERVICES_DIR)
+    }
+    pub fn locks_dir(&self) -> PathBuf {
+        self.root.join(LOCKS_DIR)
     }
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join(LOGS_DIR)
@@ -79,15 +108,24 @@ impl Index {
         self.service_dir(id).join(STATE_FILE)
     }
     pub fn lock_path(&self, id: &str) -> PathBuf {
-        self.service_dir(id).join(LOCK_FILE)
+        self.locks_dir().join(format!("{id}.lock"))
     }
 
+    /// Returns true only if `<services>/<id>` exists, is a directory, and is
+    /// not itself a symlink. (A bare symlink-to-dir at that location is
+    /// treated as not-installed; would otherwise mask attempts to install.)
     pub fn is_installed(&self, id: &str) -> bool {
-        self.service_dir(id).is_dir()
+        let path = self.service_dir(id);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.is_dir() && !meta.file_type().is_symlink(),
+            Err(_) => false,
+        }
     }
 
     /// IDs of all currently-installed services, lexicographically sorted.
     /// Returns an empty list if the services directory does not exist.
+    /// Errors on a directory entry whose name is not valid UTF-8 (wsm IDs are
+    /// ASCII per Decision #9; non-UTF-8 indicates corruption).
     pub fn list_ids(&self) -> Result<Vec<String>> {
         let dir = self.services_dir();
         if !dir.exists() {
@@ -99,40 +137,82 @@ impl Index {
             if !entry.file_type()?.is_dir() {
                 continue;
             }
-            if let Some(name) = entry.file_name().to_str() {
-                ids.push(name.to_string());
-            }
+            let name = entry.file_name();
+            let name_str = name.to_str().ok_or_else(|| {
+                anyhow!(
+                    "non-UTF-8 directory name in {}: {:?}",
+                    dir.display(),
+                    name
+                )
+            })?;
+            ids.push(name_str.to_string());
         }
         ids.sort();
         Ok(ids)
     }
 
-    /// Place a freshly-installed service in the index.
+    /// Returns Some(existing_id) if `id` collides case-insensitively with an
+    /// already-installed id (Decision #9). E.g., `Foo` collides with `foo`.
+    fn case_insensitive_collision(&self, id: &str) -> Result<Option<String>> {
+        let needle = id.to_ascii_lowercase();
+        for installed in self.list_ids()? {
+            if installed.eq_ignore_ascii_case(&needle) && installed != id {
+                return Ok(Some(installed));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Place a freshly-installed service in the index. Holds the per-id lock
+    /// for the duration so concurrent installs of the same `id` serialize.
     ///
     /// `yaml_text` is the YAML bytes to install. If `link_source` is `Some`,
-    /// `config.yaml` is a Windows file symlink to the original path (requires
-    /// admin / `SeCreateSymbolicLinkPrivilege`); otherwise the YAML is copied.
-    /// In both cases `applied.yaml` is written as a frozen plain copy.
+    /// `config.yaml` is a Windows file symlink to `link_source` (made absolute
+    /// via `std::path::absolute`, but *not* canonicalized — preserving the
+    /// user-supplied path so future intermediate-symlink edits are honored).
+    /// Otherwise the YAML is copied. In both cases `applied.yaml` is written
+    /// as a frozen plain copy.
     ///
-    /// On any failure the partial directory is removed.
+    /// Errors if the id is already installed (either exact match or
+    /// case-insensitive collision against an existing entry). On any failure
+    /// the partial directory is removed; cleanup errors are appended to the
+    /// returned error context rather than masking the original.
     pub fn install_files(
         &self,
         id: &str,
         yaml_text: &str,
         link_source: Option<&Path>,
     ) -> Result<()> {
+        let _lock = self.lock(id)?;
+
+        // Order matters: check the case-insensitive collision *before* the
+        // direct-existence check, so a `Foo`-vs-`foo` mismatch produces a
+        // helpful message rather than the generic "already installed"
+        // (NTFS resolves both names to the same directory on case-insensitive
+        // volumes, so the direct-existence check would otherwise fire first).
+        if let Some(existing) = self.case_insensitive_collision(id)? {
+            bail!(
+                "service id {id:?} collides case-insensitively with already-installed {existing:?}"
+            );
+        }
         if self.is_installed(id) {
             bail!("service {id:?} is already installed");
         }
+
         fs::create_dir_all(self.service_dir(id))
             .with_context(|| format!("creating {}", self.service_dir(id).display()))?;
 
-        let install = || -> Result<()> {
+        let do_install = || -> Result<()> {
             match link_source {
                 Some(source) => {
-                    let abs = source
-                        .canonicalize()
+                    let abs = std::path::absolute(source)
                         .with_context(|| format!("resolving {}", source.display()))?;
+                    if !abs.is_file() {
+                        bail!(
+                            "link source {} is not an existing file",
+                            abs.display()
+                        );
+                    }
                     create_file_symlink(&abs, &self.config_path(id))?;
                 }
                 None => {
@@ -145,15 +225,25 @@ impl Index {
             Ok(())
         };
 
-        if let Err(err) = install() {
-            let _ = fs::remove_dir_all(self.service_dir(id));
+        if let Err(err) = do_install() {
+            if let Err(cleanup_err) = fs::remove_dir_all(self.service_dir(id)) {
+                return Err(err.context(format!(
+                    "additional error: failed to clean up partial install dir {}: {}",
+                    self.service_dir(id).display(),
+                    cleanup_err
+                )));
+            }
             return Err(err);
         }
         Ok(())
     }
 
     /// Remove the entire per-service directory. No-op if it does not exist.
+    /// Holds the per-id lock so a concurrent install of the same id
+    /// serializes after the uninstall completes. Lock files are kept under
+    /// `locks/` and survive uninstalls.
     pub fn uninstall_files(&self, id: &str) -> Result<()> {
+        let _lock = self.lock(id)?;
         let dir = self.service_dir(id);
         if !dir.exists() {
             return Ok(());
@@ -174,18 +264,25 @@ impl Index {
     }
 
     /// Step 1 of the apply protocol: write the desired state to `pending.yaml`.
-    /// Caller then performs side effects (e.g., SCM `ChangeServiceConfig*`)
-    /// and finishes with `commit_pending`.
+    /// `fsync`s the file before returning. Caller then performs side effects
+    /// (e.g., SCM `ChangeServiceConfig*`) and finishes with `commit_pending`.
     pub fn write_pending(&self, id: &str, new_yaml_text: &str) -> Result<()> {
         if !self.is_installed(id) {
             bail!("service {id:?} is not installed");
         }
         let path = self.pending_path(id);
-        fs::write(&path, new_yaml_text).with_context(|| format!("writing {}", path.display()))
+        let mut file = File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+        std::io::Write::write_all(&mut file, new_yaml_text.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        file.sync_all()
+            .with_context(|| format!("fsync {}", path.display()))?;
+        Ok(())
     }
 
-    /// Step 2 of the apply protocol: atomically rename `pending.yaml` over
-    /// `applied.yaml`. After this the apply is durably committed.
+    /// Step 2 of the apply protocol: rename `pending.yaml` over
+    /// `applied.yaml`. On Windows this uses `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`,
+    /// atomic at the directory-entry level. After the rename completes the
+    /// caller's apply is durably committed.
     pub fn commit_pending(&self, id: &str) -> Result<()> {
         let pending = self.pending_path(id);
         if !pending.exists() {
@@ -227,12 +324,18 @@ impl Index {
         fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))
     }
 
-    /// Acquire an exclusive file lock on the service's `.lock`. Blocks while
-    /// another process holds the lock. Released automatically on `Drop`.
+    /// Acquire an exclusive file lock for the service id. The lock file lives
+    /// under `<root>/locks/<id>.lock` (outside `services/<id>/`), so it
+    /// survives uninstall and serializes install/uninstall against
+    /// concurrent ops on the same id. Released automatically on `Drop`.
+    ///
+    /// Note: there is a TOCTOU between any caller's `is_installed` check and
+    /// the lock — another process can `uninstall` between the two. Callers
+    /// should re-check `is_installed` *after* acquiring the lock.
     pub fn lock(&self, id: &str) -> Result<IndexLock> {
-        if !self.is_installed(id) {
-            bail!("service {id:?} is not installed; cannot acquire lock");
-        }
+        let dir = self.locks_dir();
+        fs::create_dir_all(&dir)
+            .with_context(|| format!("creating locks dir {}", dir.display()))?;
         let path = self.lock_path(id);
         let file = OpenOptions::new()
             .create(true)
@@ -243,22 +346,21 @@ impl Index {
             .with_context(|| format!("opening lock file {}", path.display()))?;
         file.lock_exclusive()
             .with_context(|| format!("locking {}", path.display()))?;
-        Ok(IndexLock { file: Some(file) })
+        Ok(IndexLock { file })
     }
 }
 
-/// RAII handle holding the exclusive file lock for one `<id>/.lock` file.
+/// RAII handle holding the exclusive file lock for one `<id>.lock` file.
 /// Drop releases the lock.
 #[derive(Debug)]
 pub struct IndexLock {
-    file: Option<File>,
+    #[allow(dead_code)] // held for its lifetime; lock released by Drop
+    file: File,
 }
 
 impl Drop for IndexLock {
     fn drop(&mut self) {
-        if let Some(f) = self.file.as_ref() {
-            let _ = fs2::FileExt::unlock(f);
-        }
+        let _ = fs4::fs_std::FileExt::unlock(&self.file);
     }
 }
 

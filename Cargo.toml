@@ -18,7 +18,7 @@ path = "src/lib.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-fs2 = "0.4"
+fs4 = { version = "0.13", features = ["sync"] }
 jsonschema = { version = "0.36", default-features = false }
 # regress is required at runtime by the typify-generated code in src/config/raw.rs
 # (typify emits `use regress::Regex` for any schema with a `pattern` constraint).
