@@ -42,6 +42,11 @@ name = "scm_basic"
 path = "tests/scm_basic.rs"
 harness = false
 
+[[test]]
+name = "scm_install"
+path = "tests/scm_install.rs"
+harness = false
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

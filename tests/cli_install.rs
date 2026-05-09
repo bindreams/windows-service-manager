@@ -15,6 +15,9 @@ fn main() {
 fn cmd(root: &TempDir) -> Command {
     let mut c = Command::cargo_bin("wsm").expect("wsm binary should be built by cargo test");
     c.env("WSM_INDEX_ROOT", root.path());
+    // These tests verify the file-side wiring of `wsm install`. SCM
+    // registration is exercised by the admin-required `scm_*` test suites.
+    c.env("WSM_TEST_SKIP_SCM", "1");
     c
 }
 

@@ -6,6 +6,7 @@ use clap::Args;
 use crate::cli::GlobalOpts;
 use crate::config::validator;
 use crate::index::Index;
+use crate::service::scm;
 
 #[derive(Args)]
 pub struct UninstallArgs {
@@ -43,14 +44,33 @@ pub fn run(args: UninstallArgs, opts: &GlobalOpts) -> Result<()> {
 }
 
 fn uninstall_one(index: &Index, id: &str, opts: &GlobalOpts) -> Result<()> {
-    if !index.is_installed(id) {
-        // Idempotent: not an error to uninstall something that isn't there.
+    let installed_in_index = index.is_installed(id);
+
+    let scm_disabled = std::env::var_os("WSM_TEST_SKIP_SCM").is_some();
+    let scm_handle = if scm_disabled { None } else { scm::open(false).ok() };
+    let registered_in_scm = scm_handle
+        .as_ref()
+        .map(|s| scm::service_exists(s, id))
+        .unwrap_or(false);
+
+    if !installed_in_index && !registered_in_scm {
         if !opts.quiet {
             println!("{id}: not installed");
         }
         return Ok(());
     }
-    index.uninstall_files(id)?;
+
+    if let Some(ref scm_handle) = scm_handle {
+        if registered_in_scm {
+            let _ = scm::stop_service(scm_handle, id);
+            scm::delete_service(scm_handle, id)
+                .with_context(|| format!("DeleteService {id:?}"))?;
+        }
+    }
+    if installed_in_index {
+        index.uninstall_files(id)?;
+    }
+
     if !opts.quiet {
         println!("uninstalled {id}");
     }
@@ -70,10 +90,7 @@ fn uninstall_by_prefix(index: &Index, prefix: &str, opts: &GlobalOpts) -> Result
         return Ok(());
     }
     for id in &matches {
-        index.uninstall_files(id)?;
-        if !opts.quiet {
-            println!("uninstalled {id}");
-        }
+        uninstall_one(index, id, opts)?;
     }
     Ok(())
 }
