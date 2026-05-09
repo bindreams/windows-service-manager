@@ -62,6 +62,11 @@ name = "cli_diff"
 path = "tests/cli_diff.rs"
 harness = false
 
+[[test]]
+name = "cli_logs"
+path = "tests/cli_logs.rs"
+harness = false
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
