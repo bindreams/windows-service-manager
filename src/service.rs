@@ -13,6 +13,7 @@
 //! - `stop_signal`: CTRL_BREAK + targeted WM_CLOSE protocol.
 //! - `failure`: on-failure chain logic and `state.json` persistence.
 
+pub mod failure;
 pub mod job_object;
 pub mod scm;
 pub mod stop_signal;

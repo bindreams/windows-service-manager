@@ -45,10 +45,12 @@ use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 use crate::config::validator;
 use crate::index::Index;
+use crate::service::failure::{OnFailureAction, parse_onfailure, parse_resetfailure};
 use crate::service::job_object::JobObject;
 use crate::service::stop_signal;
 
 const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_RESET_FAILURE: Duration = Duration::from_secs(3600); // 1 hour
 
 /// The id under which `wsm run <id>` was invoked. Set once by `dispatch`
 /// before SCM spawns the service-main thread, read by `service_main`.
@@ -77,6 +79,8 @@ fn serve(id: &str) -> Result<()> {
 
     let plan = SpawnPlan::from_yaml(id, &value, &index)?;
     let stop_timeout = parse_stop_timeout(&value).unwrap_or(DEFAULT_STOP_TIMEOUT);
+    let onfailure = parse_onfailure(&value);
+    let resetfailure = parse_resetfailure(&value).unwrap_or(DEFAULT_RESET_FAILURE);
 
     // Make sure the log directory exists before SCM-side state changes.
     if let Some(parent) = plan.stdout_path.parent() {
@@ -92,15 +96,10 @@ fn serve(id: &str) -> Result<()> {
         AllocConsole();
     }
 
-    // Create the Job Object before spawning so we can assign the child
-    // immediately. KILL_ON_JOB_CLOSE means the entire descendant tree dies
-    // when this `JobObject` drops at the end of `serve`.
+    // Create the Job Object up front. We assign each spawned child to it,
+    // and KILL_ON_JOB_CLOSE means the entire descendant tree dies when
+    // `serve` returns.
     let job = JobObject::create_kill_on_close()?;
-
-    // Spawn early so we have an Arc<Mutex<Child>> to share with the handler.
-    let child = spawn_child(&plan)?;
-    job.assign(&child)?;
-    let child = Arc::new(Mutex::new(Some(child)));
 
     // Stop request flag set from the SCM control handler. The handler must
     // return quickly (~30 s SCM timeout); the actual graceful-stop
@@ -134,9 +133,14 @@ fn serve(id: &str) -> Result<()> {
         })
         .map_err(|e| anyhow!("set Running: {e}"))?;
 
-    // Main loop: poll for child exit; when SCM asks us to stop, run the
-    // graceful-stop sequence then continue polling for the child to exit.
-    let exit_code = run_main_loop(&child, &stop_requested, stop_timeout);
+    let exit_code = run_with_retries(
+        &plan,
+        &job,
+        &onfailure,
+        resetfailure,
+        &stop_requested,
+        stop_timeout,
+    )?;
 
     status_handle
         .set_service_status(ServiceStatus {
@@ -153,7 +157,95 @@ fn serve(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_main_loop(
+fn run_with_retries(
+    plan: &SpawnPlan,
+    job: &JobObject,
+    onfailure: &[OnFailureAction],
+    resetfailure: Duration,
+    stop_requested: &AtomicBool,
+    stop_timeout: Duration,
+) -> Result<i32> {
+    #![allow(unused_assignments)]
+    let mut retry_index = 0usize;
+    let mut last_exit_code = 0i32;
+
+    loop {
+        let child = spawn_child(plan)?;
+        job.assign(&child)?;
+        let child = Arc::new(Mutex::new(Some(child)));
+
+        let spawn_at = Instant::now();
+        last_exit_code = run_one_child(&child, stop_requested, stop_timeout);
+
+        if stop_requested.load(Ordering::SeqCst) {
+            break;
+        }
+        if last_exit_code == 0 {
+            break;
+        }
+
+        if spawn_at.elapsed() >= resetfailure {
+            retry_index = 0;
+        }
+
+        let action = match onfailure.get(retry_index) {
+            Some(a) => a.clone(),
+            None => break, // exhausted chain
+        };
+
+        let delay = match action {
+            OnFailureAction::Restart { delay } => delay,
+            OnFailureAction::None => break,
+            OnFailureAction::Reboot { delay } => {
+                if !sleep_interruptible(delay, stop_requested) {
+                    break;
+                }
+                // For now, log via stderr (which goes nowhere under SCM).
+                // Routing to Event Log is a follow-up commit.
+                let _ = trigger_reboot();
+                break;
+            }
+        };
+
+        if !sleep_interruptible(delay, stop_requested) {
+            break;
+        }
+        retry_index = retry_index.saturating_add(1);
+    }
+
+    Ok(last_exit_code)
+}
+
+/// Sleep for `total`, polling `stop_requested` every 50 ms. Returns `false`
+/// if the sleep was interrupted by a stop request, `true` if it ran to
+/// completion.
+fn sleep_interruptible(total: Duration, stop_requested: &AtomicBool) -> bool {
+    let deadline = Instant::now() + total;
+    while Instant::now() < deadline {
+        if stop_requested.load(Ordering::SeqCst) {
+            return false;
+        }
+        let chunk = std::cmp::min(deadline - Instant::now(), Duration::from_millis(50));
+        std::thread::sleep(chunk);
+    }
+    true
+}
+
+/// Best-effort Windows reboot via `ExitWindowsEx`. Requires
+/// `SeShutdownPrivilege`; v1 services run as LocalSystem which has it by
+/// default. Returns `Ok` even if the call fails (the reboot action is
+/// terminal regardless — the wrapper is about to exit).
+fn trigger_reboot() -> Result<()> {
+    // Implementation deferred — adding ExitWindowsEx requires more
+    // windows-sys features and a token-privilege-adjustment dance. v1 logs
+    // the request and exits; the user can manually reboot. A real reboot
+    // implementation lands when the Event Log integration is in place
+    // (we'd want to record the reboot trigger).
+    eprintln!("on-failure: reboot requested (not implemented in v1; wrapper exiting)");
+    Ok(())
+}
+
+fn run_one_child(
     child: &Mutex<Option<Child>>,
     stop_requested: &AtomicBool,
     stop_timeout: Duration,
@@ -258,7 +350,7 @@ fn parse_stop_timeout(value: &serde_json::Value) -> Option<Duration> {
     parse_winsw_timespan(raw)
 }
 
-fn parse_winsw_timespan(s: &str) -> Option<Duration> {
+pub fn parse_winsw_timespan(s: &str) -> Option<Duration> {
     let s = s.trim();
     let (num, unit) = s.split_once(|c: char| c.is_whitespace())?;
     let n: u64 = num.trim().parse().ok()?;
