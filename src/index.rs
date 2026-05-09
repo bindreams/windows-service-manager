@@ -66,13 +66,23 @@ impl Index {
         Self { root: root.into() }
     }
 
-    /// `%ProgramData%\wsm` on Windows; falls back to `C:\ProgramData\wsm` if
-    /// the env var is unset or does not resolve to an existing directory.
+    /// Locate the index from the environment.
+    ///
+    /// Resolution order:
+    /// 1. `WSM_INDEX_ROOT`, if set, is used verbatim. Intended for integration
+    ///    tests pointing at a tempdir, but also usable in production for
+    ///    administrators who want the index outside `ProgramData`.
+    /// 2. `%ProgramData%\wsm` on Windows.
+    /// 3. `C:\ProgramData\wsm` as the final fallback.
+    ///
     /// Note: this trusts the `ProgramData` env var. A hostile env var could
     /// redirect the index. v1 accepts that risk; threat-model-conscious
     /// callers should construct `Index::new` with an absolute path obtained
     /// from `SHGetKnownFolderPath(FOLDERID_ProgramData)`.
-    pub fn default_for_program_data() -> Self {
+    pub fn from_env() -> Self {
+        if let Some(override_path) = std::env::var_os("WSM_INDEX_ROOT") {
+            return Self::new(PathBuf::from(override_path));
+        }
         let base = std::env::var_os("ProgramData")
             .map(PathBuf::from)
             .filter(|p| p.is_dir())

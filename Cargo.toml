@@ -22,6 +22,11 @@ name = "cli_validate"
 path = "tests/cli_validate.rs"
 harness = false
 
+[[test]]
+name = "cli_list"
+path = "tests/cli_list.rs"
+harness = false
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
