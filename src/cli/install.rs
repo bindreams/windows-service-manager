@@ -7,6 +7,7 @@ use crate::cli::GlobalOpts;
 use crate::cli::scm_fields::ScmFields;
 use crate::config::validator;
 use crate::index::Index;
+use crate::log::event_log;
 use crate::service::scm;
 
 #[derive(Args)]
@@ -103,5 +104,17 @@ fn register_with_scm(id: &str, value: &serde_json::Value) -> Result<()> {
          this requires the wsm process to be running with admin privileges",
     )?;
     let fields = ScmFields::from_yaml(id, value)?;
-    scm::create_service(&manager, &fields.as_create_params())
+    scm::create_service(&manager, &fields.as_create_params())?;
+
+    // Register the `wsm` Event Log source on first install if not already
+    // registered. Idempotent and machine-wide. Failure here is non-fatal
+    // for the install — the wrapper still emits to its file log; only the
+    // Event Viewer integration is degraded.
+    if !event_log::source_registered("wsm") {
+        let exe = std::env::current_exe().context("resolving wsm.exe path for event source")?;
+        if let Err(e) = event_log::register_source("wsm", &exe) {
+            eprintln!("warning: failed to register Event Log source 'wsm': {e}");
+        }
+    }
+    Ok(())
 }
