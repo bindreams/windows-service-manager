@@ -51,6 +51,16 @@ hooks = [
 ]
 
 [[repos]]
+repo = "https://github.com/editorconfig-checker/editorconfig-checker.python"
+rev = "3.2.1"
+hooks = [
+  # Rust gets `cargo fmt`; markdown gets prettier; both have stronger
+  # opinions than .editorconfig and conflict on trailing whitespace, so
+  # exclude them from this checker.
+  { id = "editorconfig-checker", exclude_types = ["rust", "markdown"] },
+]
+
+[[repos]]
 # Prettier (rather than mdformat) so LICENSE.md's two-space-trailing-line
 # break style is preserved verbatim — mdformat rewrites it to backslash
 # line breaks, drifting from the upstream Apache-2.0 byte identity.
