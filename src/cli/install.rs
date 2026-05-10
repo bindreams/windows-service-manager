@@ -40,7 +40,12 @@ pub fn run(args: InstallArgs, opts: &GlobalOpts) -> Result<()> {
     let id = value
         .get("id")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("YAML at {} is missing the required `id` field", args.path.display()))?
+        .ok_or_else(|| {
+            anyhow!(
+                "YAML at {} is missing the required `id` field",
+                args.path.display()
+            )
+        })?
         .to_string();
 
     for w in validator::collect_warnings(&value) {
@@ -89,7 +94,8 @@ pub fn run(args: InstallArgs, opts: &GlobalOpts) -> Result<()> {
         if std::env::var_os("WSM_TEST_SKIP_SCM").is_some() {
             bail!("cannot honor --start when WSM_TEST_SKIP_SCM is set");
         }
-        let manager = scm::open(false).context("opening SCM to start the freshly-installed service")?;
+        let manager =
+            scm::open(false).context("opening SCM to start the freshly-installed service")?;
         scm::start_service(&manager, &id)?;
         if !opts.quiet {
             println!("started {id}");

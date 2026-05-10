@@ -47,7 +47,11 @@ fn uninstall_one(index: &Index, id: &str, opts: &GlobalOpts) -> Result<()> {
     let installed_in_index = index.is_installed(id);
 
     let scm_disabled = std::env::var_os("WSM_TEST_SKIP_SCM").is_some();
-    let scm_handle = if scm_disabled { None } else { scm::open(false).ok() };
+    let scm_handle = if scm_disabled {
+        None
+    } else {
+        scm::open(false).ok()
+    };
     let registered_in_scm = scm_handle
         .as_ref()
         .map(|s| scm::service_exists(s, id))
@@ -63,8 +67,7 @@ fn uninstall_one(index: &Index, id: &str, opts: &GlobalOpts) -> Result<()> {
     if let Some(ref scm_handle) = scm_handle {
         if registered_in_scm {
             let _ = scm::stop_service(scm_handle, id);
-            scm::delete_service(scm_handle, id)
-                .with_context(|| format!("DeleteService {id:?}"))?;
+            scm::delete_service(scm_handle, id).with_context(|| format!("DeleteService {id:?}"))?;
         }
     }
     if installed_in_index {
@@ -103,15 +106,12 @@ fn resolve_id_from_subject(subject: &str) -> Result<String> {
         let yaml = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
         let value = validator::parse_yaml(&yaml)?;
-        let id = value
-            .get("id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                anyhow!(
-                    "YAML at {} is missing the required `id` field",
-                    path.display()
-                )
-            })?;
+        let id = value.get("id").and_then(|v| v.as_str()).ok_or_else(|| {
+            anyhow!(
+                "YAML at {} is missing the required `id` field",
+                path.display()
+            )
+        })?;
         Ok(id.to_string())
     } else {
         Ok(subject.to_string())

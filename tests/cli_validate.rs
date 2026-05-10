@@ -69,9 +69,7 @@ fn uninstall_rejects_empty_prefix() {
         .args(["uninstall", "--prefix", ""])
         .assert()
         .failure()
-        .stderr(predicate::str::contains(
-            "must not be empty",
-        ));
+        .stderr(predicate::str::contains("must not be empty"));
 }
 
 #[skuld::test]

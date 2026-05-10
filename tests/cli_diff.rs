@@ -79,6 +79,11 @@ fn diff_json_envelope() {
     assert_eq!(v["wsm_version"], 1);
     assert_eq!(v["command"], "diff");
     assert_eq!(v["data"]["id"], "svc");
-    assert!(v["data"]["pending"].as_str().unwrap().contains("+name: New"));
+    assert!(
+        v["data"]["pending"]
+            .as_str()
+            .unwrap()
+            .contains("+name: New")
+    );
     assert!(v["data"]["drift"].as_array().unwrap().is_empty());
 }

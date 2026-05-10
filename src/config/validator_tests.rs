@@ -44,7 +44,9 @@ fn accepts_id_at_max_length_eighty() {
 #[skuld::test]
 fn rejects_id_too_long() {
     let id = "a".repeat(81);
-    let err = validate_yaml(&format!("id: {id}\n")).unwrap_err().to_string();
+    let err = validate_yaml(&format!("id: {id}\n"))
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("pattern") || err.contains("id"),
         "error should mention pattern/length violation, got: {err}"
@@ -141,10 +143,8 @@ fn warns_on_top_level_unimplemented_field() {
 
 #[skuld::test]
 fn warns_on_each_unimplemented_field() {
-    let value = parse_yaml(
-        "id: a\npriority: Normal\ninteractive: true\nbeeponshutdown: false\n",
-    )
-    .unwrap();
+    let value =
+        parse_yaml("id: a\npriority: Normal\ninteractive: true\nbeeponshutdown: false\n").unwrap();
     let mut paths: Vec<_> = collect_warnings(&value)
         .into_iter()
         .map(|w| w.path)
@@ -162,10 +162,9 @@ fn warns_on_each_unimplemented_field() {
 
 #[skuld::test]
 fn warns_on_nested_unimplemented_field() {
-    let value = parse_yaml(
-        "id: a\nlog:\n  mode: append\n  logpath: C:\\logs\n  sizeThreshold: \"10MB\"\n",
-    )
-    .unwrap();
+    let value =
+        parse_yaml("id: a\nlog:\n  mode: append\n  logpath: C:\\logs\n  sizeThreshold: \"10MB\"\n")
+            .unwrap();
     let warnings = collect_warnings(&value);
     assert_eq!(warnings.len(), 1, "got: {warnings:?}");
     assert_eq!(warnings[0].path, "/log/sizeThreshold");
@@ -173,10 +172,7 @@ fn warns_on_nested_unimplemented_field() {
 
 #[skuld::test]
 fn warns_on_hooks() {
-    let value = parse_yaml(
-        "id: a\nprestart:\n  executable: foo.exe\n",
-    )
-    .unwrap();
+    let value = parse_yaml("id: a\nprestart:\n  executable: foo.exe\n").unwrap();
     let warnings = collect_warnings(&value);
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].path, "/prestart");

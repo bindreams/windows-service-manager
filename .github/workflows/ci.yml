@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel in-flight runs of the same branch when a new push lands.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  test:
+    name: Build and test
+    # Real SCM tests need admin. GitHub-hosted windows-latest runners run as
+    # `runneradmin` with admin rights by default, so all SCM-required tests
+    # actually execute (rather than being reported as `ignored: needs admin`
+    # by skuld's runtime-precondition mechanism).
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      - name: Build
+        run: cargo build --all-targets --locked
+
+      # `mc.exe` (Windows SDK message compiler) is pre-installed on
+      # windows-latest. Confirm it's reachable so a future SDK regression
+      # surfaces in the workflow log rather than as a buried `cargo build`
+      # warning.
+      - name: Verify Windows SDK message compiler is reachable
+        shell: pwsh
+        run: |
+          $mc = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter mc.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $mc) { throw "mc.exe not found in Windows Kits" }
+          Write-Host "mc.exe at $($mc.FullName)"
+
+      - name: Run tests (real SCM, no skip)
+        # Admin-gated tests rely on skuld's `requires = [admin_required]`
+        # precondition. On GitHub's elevated runner they run; on a non-admin
+        # local shell skuld marks them as `ignored: ...` instead of failing.
+        run: cargo nextest run --locked --no-fail-fast
+
+      - name: Cleanup any straggler test services
+        # If a test panicked between CreateService and TestServiceGuard's
+        # Drop, an SCM service named `wsm-test-*` may remain. The
+        # maintenance command in the wsm CLI walks the index but doesn't
+        # touch SCM directly for unknown ids; do a belt-and-suspenders
+        # PowerShell sweep so the next workflow run starts clean.
+        if: always()
+        shell: pwsh
+        run: |
+          $stragglers = Get-Service -Name "wsm-test-*" -ErrorAction SilentlyContinue
+          if ($stragglers) {
+            Write-Host "Found straggler test services: $($stragglers.Name -join ', ')"
+            foreach ($s in $stragglers) {
+              try { Stop-Service -Name $s.Name -Force -ErrorAction SilentlyContinue } catch {}
+              & sc.exe delete $s.Name | Out-Null
+            }
+          } else {
+            Write-Host "No straggler test services."
+          }
+
+  lints:
+    name: Clippy + rustfmt
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lints
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings

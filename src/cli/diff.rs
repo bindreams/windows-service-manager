@@ -153,4 +153,3 @@ fn compute_drift(id: &str, applied_yaml: &str) -> Result<Vec<DriftEntry>> {
 
     Ok(drift)
 }
-

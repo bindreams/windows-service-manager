@@ -192,7 +192,8 @@ fn commit_pending_overwrites_existing_applied() {
 fn detect_pending_finds_interrupted_apply() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
-    idx.write_pending("foo", "id: foo\nname: Pending\n").unwrap();
+    idx.write_pending("foo", "id: foo\nname: Pending\n")
+        .unwrap();
 
     // Imagine the process crashes here. The next operation observes pending.
     assert_eq!(
@@ -225,7 +226,8 @@ fn interrupted_commit_can_be_resumed() {
 fn discard_pending_clears_interrupted_apply() {
     let (_tmp, idx) = fixture();
     idx.install_files("foo", "id: foo\n", None).unwrap();
-    idx.write_pending("foo", "id: foo\nname: Pending\n").unwrap();
+    idx.write_pending("foo", "id: foo\nname: Pending\n")
+        .unwrap();
 
     idx.discard_pending("foo").unwrap();
 

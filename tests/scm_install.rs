@@ -19,9 +19,9 @@ use windows_service::service::ServiceState;
 use wsm::index::Index;
 use wsm::service::scm;
 
+use support::SCM;
 use support::admin::admin_required;
 use support::scm_guard::TestServiceGuard;
-use support::SCM;
 
 fn main() {
     skuld::run_all();

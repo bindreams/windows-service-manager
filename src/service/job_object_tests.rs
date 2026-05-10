@@ -33,12 +33,18 @@ fn assigning_a_running_child_then_dropping_kills_it() {
     // seconds; if it's still running at that point, the assign or drop
     // failed silently.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
+    loop {
         if let Ok(Some(_)) = child.try_wait() {
+            // Reap explicitly so we don't leak a zombie handle.
+            let _ = child.wait();
             return;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
+    let _ = child.wait();
     panic!("child did not die within 5s after Job Object dropped");
 }

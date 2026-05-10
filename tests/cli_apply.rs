@@ -52,7 +52,10 @@ fn apply_updates_applied_yaml() {
         .success()
         .stdout(predicate::str::contains("applied svc"));
 
-    assert_eq!(idx.read_applied("svc").unwrap(), "id: svc\nname: New Name\n");
+    assert_eq!(
+        idx.read_applied("svc").unwrap(),
+        "id: svc\nname: New Name\n"
+    );
     assert!(
         idx.detect_pending("svc").unwrap().is_none(),
         "pending.yaml should be cleared after a successful apply"
@@ -108,13 +111,11 @@ fn apply_recovers_from_stray_pending() {
 
     // Hand-craft the mid-apply state.
     fs::write(idx.config_path("svc"), "id: svc\nname: Updated\n").unwrap();
-    idx.write_pending("svc", "id: svc\nname: Updated\n").unwrap();
+    idx.write_pending("svc", "id: svc\nname: Updated\n")
+        .unwrap();
 
     cmd(&tmp).args(["apply", "svc"]).assert().success();
 
-    assert_eq!(
-        idx.read_applied("svc").unwrap(),
-        "id: svc\nname: Updated\n"
-    );
+    assert_eq!(idx.read_applied("svc").unwrap(), "id: svc\nname: Updated\n");
     assert!(idx.detect_pending("svc").unwrap().is_none());
 }

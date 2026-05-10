@@ -35,12 +35,12 @@
 //! across processes; in-process the kernel locks per-handle, so two threads
 //! that both `Index::new(root)` and `lock(id)` will mutually exclude.
 //!
-//! TODOs surfaced by review and not yet closed:
-//! - A high-level reconciliation helper that combines `lock + detect_pending
-//!   + caller-supplied resolution`. The current API leaves orchestration
-//!   to the caller; an opinionated helper that takes a closure for the
-//!   resolution step would reduce boilerplate but raises a design question
-//!   (what's the right SCM-side check?) that is not v1-blocking.
+//! TODO: a high-level reconciliation helper that combines
+//! `lock + detect_pending + caller-supplied resolution`. The current API
+//! leaves orchestration to the caller; an opinionated helper that takes a
+//! closure for the resolution step would reduce boilerplate but raises a
+//! design question (what's the right SCM-side check?) that is not
+//! v1-blocking.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -83,8 +83,7 @@ impl Index {
         if let Some(override_path) = std::env::var_os("WSM_INDEX_ROOT") {
             return Self::new(PathBuf::from(override_path));
         }
-        let base = known_folder_program_data()
-            .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
+        let base = known_folder_program_data().unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
         Self::new(base.join("wsm"))
     }
 
@@ -144,11 +143,7 @@ impl Index {
             }
             let name = entry.file_name();
             let name_str = name.to_str().ok_or_else(|| {
-                anyhow!(
-                    "non-UTF-8 directory name in {}: {:?}",
-                    dir.display(),
-                    name
-                )
+                anyhow!("non-UTF-8 directory name in {}: {:?}", dir.display(), name)
             })?;
             ids.push(name_str.to_string());
         }
@@ -213,10 +208,7 @@ impl Index {
                     let abs = std::path::absolute(source)
                         .with_context(|| format!("resolving {}", source.display()))?;
                     if !abs.is_file() {
-                        bail!(
-                            "link source {} is not an existing file",
-                            abs.display()
-                        );
+                        bail!("link source {} is not an existing file", abs.display());
                     }
                     create_file_symlink(&abs, &self.config_path(id))?;
                 }
@@ -276,7 +268,8 @@ impl Index {
             bail!("service {id:?} is not installed");
         }
         let path = self.pending_path(id);
-        let mut file = File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+        let mut file =
+            File::create(&path).with_context(|| format!("creating {}", path.display()))?;
         std::io::Write::write_all(&mut file, new_yaml_text.as_bytes())
             .with_context(|| format!("writing {}", path.display()))?;
         file.sync_all()
@@ -296,13 +289,8 @@ impl Index {
             );
         }
         let applied = self.applied_path(id);
-        fs::rename(&pending, &applied).with_context(|| {
-            format!(
-                "renaming {} -> {}",
-                pending.display(),
-                applied.display()
-            )
-        })
+        fs::rename(&pending, &applied)
+            .with_context(|| format!("renaming {} -> {}", pending.display(), applied.display()))
     }
 
     /// If a previous apply was interrupted, returns the raw text of
@@ -382,8 +370,9 @@ impl Index {
     pub fn read_state(&self, id: &str) -> Result<ServiceState> {
         let path = self.state_path(id);
         match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .with_context(|| format!("parsing {}", path.display())),
+            Ok(text) => {
+                serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ServiceState::default()),
             Err(e) => Err(anyhow!("reading {}: {}", path.display(), e)),
         }
@@ -397,8 +386,7 @@ impl Index {
         let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_string_pretty(state).context("serializing state.json")?;
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         fs::write(&tmp, &json).with_context(|| format!("writing {}", tmp.display()))?;
         fs::rename(&tmp, &path)

@@ -14,15 +14,12 @@ pub fn resolve(subject: &str) -> Result<String> {
         let yaml = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
         let value = validator::parse_yaml(&yaml)?;
-        let id = value
-            .get("id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                anyhow!(
-                    "YAML at {} is missing the required `id` field",
-                    path.display()
-                )
-            })?;
+        let id = value.get("id").and_then(|v| v.as_str()).ok_or_else(|| {
+            anyhow!(
+                "YAML at {} is missing the required `id` field",
+                path.display()
+            )
+        })?;
         Ok(id.to_string())
     } else {
         Ok(subject.to_string())

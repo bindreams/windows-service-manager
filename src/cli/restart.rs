@@ -21,8 +21,13 @@ pub fn run(args: RestartArgs, opts: &GlobalOpts) -> Result<()> {
     let current = scm::query_state(&manager, &id)?;
     if current != ServiceState::Stopped {
         let _ = scm::stop_service(&manager, &id)?;
-        scm::wait_for_state(&manager, &id, ServiceState::Stopped, Duration::from_secs(30))
-            .context("waiting for service to reach Stopped state before restart")?;
+        scm::wait_for_state(
+            &manager,
+            &id,
+            ServiceState::Stopped,
+            Duration::from_secs(30),
+        )
+        .context("waiting for service to reach Stopped state before restart")?;
     }
 
     scm::start_service(&manager, &id)?;

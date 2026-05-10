@@ -42,7 +42,14 @@ pub fn run(args: StatusArgs, opts: &GlobalOpts) -> Result<()> {
         println!("{}", serde_json::to_string(&payload)?);
     } else {
         println!("id: {id}");
-        println!("index: {}", if installed_in_index { "installed" } else { "absent" });
+        println!(
+            "index: {}",
+            if installed_in_index {
+                "installed"
+            } else {
+                "absent"
+            }
+        );
         if let Some(state) = scm_state {
             println!("scm:   {state}");
         } else {

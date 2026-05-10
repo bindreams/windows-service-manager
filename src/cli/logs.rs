@@ -87,19 +87,18 @@ fn print_last_n_lines(path: &std::path::Path, n: usize) -> Result<()> {
     }
     let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let reader = std::io::BufReader::new(file);
-    let lines: std::collections::VecDeque<String> = reader
-        .lines()
-        .filter_map(Result::ok)
-        .fold(
-            std::collections::VecDeque::with_capacity(n),
-            |mut acc, line| {
-                if acc.len() == n {
-                    acc.pop_front();
-                }
-                acc.push_back(line);
-                acc
-            },
-        );
+    // `map_while(Result::ok)` short-circuits on the first read error;
+    // `filter_map(Result::ok)` would loop forever if reads keep erroring.
+    let lines: std::collections::VecDeque<String> = reader.lines().map_while(Result::ok).fold(
+        std::collections::VecDeque::with_capacity(n),
+        |mut acc, line| {
+            if acc.len() == n {
+                acc.pop_front();
+            }
+            acc.push_back(line);
+            acc
+        },
+    );
     for line in lines {
         println!("{line}");
     }
@@ -136,4 +135,3 @@ fn follow(path: &std::path::Path) -> Result<()> {
         }
     }
 }
-

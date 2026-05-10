@@ -14,9 +14,9 @@ use std::path::PathBuf;
 use windows_service::service::{ServiceStartType, ServiceState};
 use wsm::service::scm::{self, CreateParams};
 
+use support::SCM;
 use support::admin::admin_required;
 use support::scm_guard::TestServiceGuard;
-use support::SCM;
 
 fn main() {
     skuld::run_all();

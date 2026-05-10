@@ -35,8 +35,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows_service::service::{
-    ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
-    ServiceType,
+    ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
@@ -166,6 +165,7 @@ fn serve(id: &str) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments, unused_assignments)]
 fn run_with_retries(
     plan: &SpawnPlan,
     job: &JobObject,
@@ -176,7 +176,6 @@ fn run_with_retries(
     index: &Index,
     id: &str,
 ) -> Result<i32> {
-    #![allow(unused_assignments)]
 
     // Resume retry_index from disk so an SCM-initiated wrapper restart
     // (e.g., after a wsm.exe crash and SCM-level recovery) does not start
@@ -333,9 +332,8 @@ fn run_one_child(
         // Reap the child if it has exited.
         {
             let mut guard = child.lock().unwrap();
-            match guard.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
-                Some(status) => return status.code().unwrap_or(-1),
-                None => {} // still running, or no child (shouldn't happen)
+            if let Some(status) = guard.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+                return status.code().unwrap_or(-1);
             }
             if guard.is_none() {
                 return -1;

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 use super::{SpawnPlan, parse_winsw_timespan};
-use std::time::Duration;
 use crate::config::validator;
 use crate::index::Index;
+use std::time::Duration;
 
 fn parse(yaml: &str) -> serde_json::Value {
     validator::parse_yaml(yaml).expect("valid YAML")
@@ -20,9 +20,7 @@ fn spawn_plan_arguments_as_array() {
     let tmp = TempDir::new().unwrap();
     let idx = Index::new(tmp.path().to_path_buf());
 
-    let v = parse(
-        "id: svc\nexecutable: C:\\bin\\app.exe\narguments:\n  - --port\n  - \"8080\"\n",
-    );
+    let v = parse("id: svc\nexecutable: C:\\bin\\app.exe\narguments:\n  - --port\n  - \"8080\"\n");
     let plan = SpawnPlan::from_yaml("svc", &v, &idx).unwrap();
     assert_eq!(plan.executable, PathBuf::from("C:\\bin\\app.exe"));
     assert_eq!(plan.arguments.len(), 2);
@@ -80,9 +78,8 @@ fn spawn_plan_log_paths_use_logpath_from_yaml() {
     let tmp = TempDir::new().unwrap();
     let idx = Index::new(tmp.path().to_path_buf());
 
-    let v = parse(
-        "id: svc\nexecutable: a.exe\nlog:\n  mode: append\n  logpath: C:\\custom\\logs\n",
-    );
+    let v =
+        parse("id: svc\nexecutable: a.exe\nlog:\n  mode: append\n  logpath: C:\\custom\\logs\n");
     let plan = SpawnPlan::from_yaml("svc", &v, &idx).unwrap();
     assert_eq!(
         plan.stdout_path,
@@ -106,7 +103,10 @@ fn spawn_plan_workingdirectory_extracted() {
 
 #[skuld::test]
 fn timespan_seconds_minutes_hours_days() {
-    assert_eq!(parse_winsw_timespan("15 sec"), Some(Duration::from_secs(15)));
+    assert_eq!(
+        parse_winsw_timespan("15 sec"),
+        Some(Duration::from_secs(15))
+    );
     assert_eq!(
         parse_winsw_timespan("5 min"),
         Some(Duration::from_secs(5 * 60))
@@ -131,8 +131,14 @@ fn timespan_milliseconds() {
 
 #[skuld::test]
 fn timespan_unit_aliases_are_case_insensitive() {
-    assert_eq!(parse_winsw_timespan("30 SECONDS"), Some(Duration::from_secs(30)));
-    assert_eq!(parse_winsw_timespan("3 Hours"), Some(Duration::from_secs(3 * 3600)));
+    assert_eq!(
+        parse_winsw_timespan("30 SECONDS"),
+        Some(Duration::from_secs(30))
+    );
+    assert_eq!(
+        parse_winsw_timespan("3 Hours"),
+        Some(Duration::from_secs(3 * 3600))
+    );
 }
 
 #[skuld::test]
@@ -149,6 +155,8 @@ fn spawn_plan_errors_when_executable_missing() {
     let idx = Index::new(tmp.path().to_path_buf());
 
     let v = parse("id: svc\n");
-    let err = SpawnPlan::from_yaml("svc", &v, &idx).unwrap_err().to_string();
+    let err = SpawnPlan::from_yaml("svc", &v, &idx)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("executable"));
 }

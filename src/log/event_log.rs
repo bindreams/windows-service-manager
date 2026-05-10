@@ -38,9 +38,7 @@ const WSM_EVENT_ERROR: u32 = 3;
 /// so log entries from prior runs remain readable.
 pub fn register_source(source_name: &str, exe_path: &Path) -> Result<()> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let path = format!(
-        r"SYSTEM\CurrentControlSet\Services\EventLog\Application\{source_name}"
-    );
+    let path = format!(r"SYSTEM\CurrentControlSet\Services\EventLog\Application\{source_name}");
     let (key, _) = hklm
         .create_subkey_with_flags(&path, KEY_WRITE)
         .with_context(|| format!("creating {path} (need admin)"))?;
@@ -92,11 +90,11 @@ impl EventLogLayer {
                 event_type,
                 0, // category
                 event_id,
-                std::ptr::null_mut(),     // user SID
-                1,                        // num strings
-                0,                        // raw data size
+                std::ptr::null_mut(), // user SID
+                1,                    // num strings
+                0,                    // raw data size
                 strings.as_ptr(),
-                std::ptr::null_mut(),     // raw data
+                std::ptr::null_mut(), // raw data
             );
         }
     }
@@ -181,9 +179,7 @@ impl tracing::field::Visit for MessageVisitor {
 /// registered? Read-only — works without admin.
 pub fn source_registered(source_name: &str) -> bool {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let path = format!(
-        r"SYSTEM\CurrentControlSet\Services\EventLog\Application\{source_name}"
-    );
+    let path = format!(r"SYSTEM\CurrentControlSet\Services\EventLog\Application\{source_name}");
     hklm.open_subkey(&path).is_ok()
 }
 
