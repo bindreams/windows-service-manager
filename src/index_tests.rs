@@ -20,7 +20,6 @@ fn paths_compose_under_root() {
     let (_tmp, idx) = fixture();
     assert_eq!(idx.services_dir(), idx.root().join("services"));
     assert_eq!(idx.locks_dir(), idx.root().join("locks"));
-    assert_eq!(idx.logs_dir(), idx.root().join("logs"));
     assert_eq!(
         idx.config_path("foo"),
         idx.root().join("services").join("foo").join("config.yaml")

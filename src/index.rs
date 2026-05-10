@@ -35,21 +35,25 @@
 //! across processes; in-process the kernel locks per-handle, so two threads
 //! that both `Index::new(root)` and `lock(id)` will mutually exclude.
 //!
-//! TODOs surfaced by review and not yet implemented in v1:
-//! - `state.json` read/write helpers (path is exposed, no I/O API).
-//! - `logs_dir` is exposed but not auto-created.
+//! TODOs surfaced by review and not yet closed:
 //! - A high-level reconciliation helper that combines `lock + detect_pending
-//!   + caller-supplied resolution`.
+//!   + caller-supplied resolution`. The current API leaves orchestration
+//!   to the caller; an opinionated helper that takes a closure for the
+//!   resolution step would reduce boilerplate but raises a design question
+//!   (what's the right SCM-side check?) that is not v1-blocking.
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use fs4::fs_std::FileExt as _;
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
 
 const SERVICES_DIR: &str = "services";
 const LOCKS_DIR: &str = "locks";
-const LOGS_DIR: &str = "logs";
 const CONFIG_FILE: &str = "config.yaml";
 const APPLIED_FILE: &str = "applied.yaml";
 const PENDING_FILE: &str = "pending.yaml";
@@ -72,20 +76,14 @@ impl Index {
     /// 1. `WSM_INDEX_ROOT`, if set, is used verbatim. Intended for integration
     ///    tests pointing at a tempdir, but also usable in production for
     ///    administrators who want the index outside `ProgramData`.
-    /// 2. `%ProgramData%\wsm` on Windows.
-    /// 3. `C:\ProgramData\wsm` as the final fallback.
-    ///
-    /// Note: this trusts the `ProgramData` env var. A hostile env var could
-    /// redirect the index. v1 accepts that risk; threat-model-conscious
-    /// callers should construct `Index::new` with an absolute path obtained
-    /// from `SHGetKnownFolderPath(FOLDERID_ProgramData)`.
+    /// 2. `SHGetKnownFolderPath(FOLDERID_ProgramData)` — the Win32-canonical
+    ///    way to find ProgramData. Not subject to env var redirection.
+    /// 3. `C:\ProgramData\wsm` as the final fallback if the SHGet call fails.
     pub fn from_env() -> Self {
         if let Some(override_path) = std::env::var_os("WSM_INDEX_ROOT") {
             return Self::new(PathBuf::from(override_path));
         }
-        let base = std::env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir())
+        let base = known_folder_program_data()
             .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
         Self::new(base.join("wsm"))
     }
@@ -98,9 +96,6 @@ impl Index {
     }
     pub fn locks_dir(&self) -> PathBuf {
         self.root.join(LOCKS_DIR)
-    }
-    pub fn logs_dir(&self) -> PathBuf {
-        self.root.join(LOGS_DIR)
     }
     pub fn service_dir(&self, id: &str) -> PathBuf {
         self.services_dir().join(id)
@@ -423,6 +418,38 @@ impl Drop for IndexLock {
     fn drop(&mut self) {
         let _ = fs4::fs_std::FileExt::unlock(&self.file);
     }
+}
+
+/// Resolve the canonical ProgramData directory via the Win32
+/// `SHGetKnownFolderPath` API rather than reading the `ProgramData` env
+/// var (which a hostile launcher can redirect). Returns `None` if the
+/// API call fails for any reason, in which case callers fall back to a
+/// hardcoded default.
+fn known_folder_program_data() -> Option<PathBuf> {
+    let mut ptr: *mut u16 = std::ptr::null_mut();
+    let hr = unsafe {
+        SHGetKnownFolderPath(
+            &FOLDERID_ProgramData as *const _,
+            0,
+            std::ptr::null_mut(),
+            &mut ptr,
+        )
+    };
+    if hr != 0 || ptr.is_null() {
+        // CoTaskMemFree on a null pointer is a no-op, but be defensive.
+        if !ptr.is_null() {
+            unsafe { CoTaskMemFree(ptr as _) };
+        }
+        return None;
+    }
+    let mut len = 0usize;
+    while unsafe { *ptr.add(len) } != 0 {
+        len += 1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let os_string = OsString::from_wide(slice);
+    unsafe { CoTaskMemFree(ptr as _) };
+    Some(PathBuf::from(os_string))
 }
 
 /// Create a Windows file symlink at `link` pointing to `target`. Requires

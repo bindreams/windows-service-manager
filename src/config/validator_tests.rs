@@ -183,6 +183,60 @@ fn warns_on_hooks() {
 }
 
 #[skuld::test]
+fn warns_on_each_log_rotation_field() {
+    // Every log.* rotation field has x-wsm-implemented: false in the schema.
+    // Verify that each one individually triggers a warning, so a future
+    // schema reorganization that silently drops the annotation gets caught.
+    for field in [
+        "sizeThreshold",
+        "keepFiles",
+        "period",
+        "pattern",
+        "autoRollAtTime",
+        "zipOlderThanNumDays",
+        "zipDateFormat",
+    ] {
+        let yaml = match field {
+            "keepFiles" | "period" | "zipOlderThanNumDays" => {
+                format!("id: a\nlog:\n  mode: append\n  {field}: 5\n")
+            }
+            _ => format!("id: a\nlog:\n  mode: append\n  {field}: \"value\"\n"),
+        };
+        let value = parse_yaml(&yaml).unwrap();
+        let warnings = collect_warnings(&value);
+        let path = format!("/log/{field}");
+        assert!(
+            warnings.iter().any(|w| w.path == path),
+            "expected warning for /log/{field}, got: {warnings:?}"
+        );
+    }
+}
+
+#[skuld::test]
+fn warns_on_each_top_level_unimplemented_field() {
+    // Belt-and-suspenders catch for the full set of x-wsm-implemented: false
+    // fields at the root.
+    for (key, sample) in [
+        ("priority", "Normal"),
+        ("interactive", "true"),
+        ("beeponshutdown", "false"),
+        ("preshutdown", "true"),
+        ("preshutdownTimeout", "\"30 sec\""),
+        ("securityDescriptor", "\"D:(A;;GA;;;SY)\""),
+        ("stopexecutable", "C:\\\\Windows\\\\notepad.exe"),
+    ] {
+        let yaml = format!("id: a\n{key}: {sample}\n");
+        let value = parse_yaml(&yaml).unwrap();
+        let warnings = collect_warnings(&value);
+        let path = format!("/{key}");
+        assert!(
+            warnings.iter().any(|w| w.path == path),
+            "expected warning for /{key}, got: {warnings:?}"
+        );
+    }
+}
+
+#[skuld::test]
 fn no_warnings_for_implemented_fields_in_comprehensive_fixture() {
     let yaml = include_str!("../../tests/fixtures/valid-comprehensive.yaml");
     let value = parse_yaml(yaml).unwrap();
