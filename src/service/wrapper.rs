@@ -176,7 +176,6 @@ fn run_with_retries(
     index: &Index,
     id: &str,
 ) -> Result<i32> {
-
     // Resume retry_index from disk so an SCM-initiated wrapper restart
     // (e.g., after a wsm.exe crash and SCM-level recovery) does not start
     // the chain over from action 0. spawn_count is informational.

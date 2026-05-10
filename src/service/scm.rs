@@ -87,9 +87,7 @@ pub fn create_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result
             .set_delayed_auto_start(true)
             .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
     }
-    service
-        .update_failure_actions(default_wrapper_failure_actions())
-        .with_context(|| format!("set default SCM failure actions for {:?}", params.id))?;
+    apply_default_failure_actions_best_effort(&service, params.id);
     Ok(())
 }
 
@@ -161,13 +159,29 @@ pub fn update_service(scm: &ServiceManager, params: &CreateParams<'_>) -> Result
     service
         .set_delayed_auto_start(want_delayed)
         .with_context(|| format!("set_delayed_auto_start for {:?}", params.id))?;
-    // Re-apply default failure actions every apply: SCM doesn't preserve
-    // them through ChangeServiceConfig in all versions, and we want our
-    // wrapper-recovery defaults to be authoritative.
-    service
-        .update_failure_actions(default_wrapper_failure_actions())
-        .with_context(|| format!("set default SCM failure actions for {:?}", params.id))?;
+    apply_default_failure_actions_best_effort(&service, params.id);
     Ok(())
+}
+
+/// Apply [`default_wrapper_failure_actions`] to `service`, swallowing failures
+/// with a stderr warning. `ChangeServiceConfig2(SERVICE_CONFIG_FAILURE_ACTIONS)`
+/// can return `ERROR_ACCESS_DENIED` even when the caller has
+/// `SERVICE_CHANGE_CONFIG` if the process token lacks `SeShutdownPrivilege` —
+/// notably, admin tokens in non-interactive sessions on Windows Server
+/// (including GitHub Actions `runneradmin`) often do. This is non-fatal:
+/// SCM-level failure actions only fire if `wsm.exe` itself crashes, and the
+/// wrapper-level on-failure chain handles wrapped-child crashes regardless.
+fn apply_default_failure_actions_best_effort(
+    service: &windows_service::service::Service,
+    id: &str,
+) {
+    if let Err(err) = service.update_failure_actions(default_wrapper_failure_actions()) {
+        eprintln!(
+            "warning: could not set default SCM failure actions for {id:?} ({err}); \
+             a wsm.exe wrapper crash will leave the service Stopped instead of \
+             auto-recovering. Wrapped-child crashes are unaffected."
+        );
+    }
 }
 
 /// Mark the service for deletion. The service is removed once all open
